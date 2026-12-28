@@ -75,6 +75,33 @@ public static class CoopTestHooks
         catch (Exception e) { CoopCompat.Log.LogWarning("diag: " + e); }
     }
 
+    static unsafe bool HasReferences(IntPtr klass)
+    {
+        var f = (delegate* unmanaged<IntPtr, byte>)System.Runtime.InteropServices.NativeLibrary.GetExport(
+            System.Runtime.InteropServices.NativeLibrary.Load("libil2cpp.so"), "il2cpp_class_has_references");
+        return f(klass) != 0;
+    }
+
+    // Does IL2CPP's collector scan our injected classes' objects? If not, a string kept only in such an object is freed.
+    static void GcCheck()
+    {
+        var asm = typeof(CoopTestHooks).Assembly;
+        foreach (var t in asm.GetTypes().Where(t => typeof(Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase).IsAssignableFrom(t) && t.Assembly == asm && !t.IsGenericTypeDefinition))
+        {
+            try
+            {
+                var k = Il2CppInterop.Runtime.Il2CppClassPointerStore.GetNativeClassPointer(t);
+                var b = Il2CppInterop.Runtime.Il2CppClassPointerStore.GetNativeClassPointer(t.BaseType);
+                if (k == IntPtr.Zero) continue;
+                bool mine = HasReferences(k), theirs = b != IntPtr.Zero && HasReferences(b);
+                if (mine != theirs || t.Name is "Row" or "Goal")
+                    CoopCompat.Log.LogInfo($"gc check: {t.FullName} scanned {mine}, base {t.BaseType?.Name} scanned {theirs}");
+            }
+            catch (Exception e) { CoopCompat.Log.LogInfo($"gc check: {t.FullName}: {e.Message}"); }
+        }
+        CoopCompat.Log.LogInfo("gc check: done");
+    }
+
     static void Press(ref int simulate)
     {
         if (DateTime.UtcNow >= next)
@@ -94,6 +121,7 @@ public static class CoopTestHooks
         if (pending == 803) { pending = -1; RetubedCoop.EpicNet.Start("Quest tester", true); CoopCompat.Log.LogInfo($"epic check: started, sign-in {RetubedCoop.EpicNet.SignIn}, problem '{RetubedCoop.EpicNet.Problem}'"); return; }
         if (pending == 804) { pending = -1; CoopCompat.Log.LogInfo($"epic check: sign-in {RetubedCoop.EpicNet.SignIn}, problem '{RetubedCoop.EpicNet.Problem}'"); return; }
 #endif
+        if (pending == 805) { pending = -1; GcCheck(); return; }
         if (pending >= 900) { var d = pending; pending = -1; Diagnose(d); return; }
         if (pending >= 0 && simulate < 0) { simulate = pending; pending = -1; }
     }

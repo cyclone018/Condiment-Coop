@@ -7,6 +7,9 @@
 //    of that slot (so the override is found by name) or a stand-in named Finalize (the injector gives that slot the
 //    finalizer); the base's own vtable is put back afterwards.
 //  - a base method's parameter type is looked up under the game's name (Footlong.X), not the wrapper's (Il2CppFootlong.X).
+//  - it leaves an injected class's has_references false, so IL2CPP allocates its objects as pointer-free memory and the
+//    collector never looks inside them: whatever only such an object refers to (a string in an inherited field, say) is
+//    freed and reused. That crashed the Quest with the wrist menu's work-order names. ScanLikeBase sets it from the base.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -95,6 +98,16 @@ public static unsafe class InjectorFixes
             }
             return byName[full] = t;
         }
+    }
+
+    /// After registration: objects of t are scanned for references when its base's are (see the note at the top).
+    public static void ScanLikeBase(Type t)
+    {
+        var own = Il2CppClassPointerStore.GetNativeClassPointer(t);
+        var parent = Il2CppClassPointerStore.GetNativeClassPointer(t.BaseType!);
+        if (own == IntPtr.Zero || parent == IntPtr.Zero) return;
+        var klass = UnityVersionHandler.Wrap((Il2CppClass*)own);
+        if (!klass.HasReferences && UnityVersionHandler.Wrap((Il2CppClass*)parent).HasReferences) klass.HasReferences = true;
     }
 
     static readonly HashSet<string> said = new();

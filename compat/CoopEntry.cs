@@ -76,6 +76,9 @@ public sealed class CoopEntry : BasePlugin
             catch (Exception e) { Log.LogError($"register {t.FullName}: {e}"); }
         }
 
+        foreach (var t in types.OrderBy(depth))
+            try { InjectorFixes.ScanLikeBase(t); } catch (Exception e) { Log.LogError($"scan {t.FullName}: {e.Message}"); }
+
         var plugin = asm.GetTypes().First(t => typeof(BaseUnityPlugin).IsAssignableFrom(t) && t != typeof(BaseUnityPlugin) &&
                                               t.GetCustomAttributes(typeof(BepInPlugin), false).Length > 0);
         var go = CoopCompat.Host = new GameObject("RETUBED-Coop");
