@@ -1,0 +1,65 @@
+Voice chat on the Quest.
+Capture: compat/QuestMicrophone.cs (Condiment's native mic) stands in for Unity's Microphone, so the recording
+"clip" is a MicClip. Playback: RETUBED-Coop's FMOD path (VoiceLine, the game's speech bus) as on the PC. Its
+fallback through Unity's AudioSource can't work on the Quest (the build has no 3D Unity audio), so it's gone:
+a voice that FMOD can't play stays silent, with the warning VoiceLine already logs.
+
+FILE Plugin/ProximityVoice.cs
+OLD
+        private AudioClip mic;
+NEW
+        private MicClip mic;
+END
+
+FILE Plugin/ProximityVoice.cs
+OLD
+            finally { if (clip) Object.Destroy(clip); }
+NEW
+            finally { }
+END
+
+FILE Plugin/ProximityVoice.cs
+OLD
+                line = VoiceLine.Start();
+                if (line == null) OpenUnity();
+            }
+
+            private void OpenUnity()
+            {
+                source = mouth.gameObject.AddComponent<AudioSource>();
+                try { Initialize(); }
+                catch { Dispose(); throw; }
+            }
+
+            private void Initialize()
+            {
+                source.playOnAwake = false;
+                source.spatialBlend = 1;
+                source.dopplerLevel = 0;
+                // Direction comes from Unity. Loudness is set in Hear.
+                source.minDistance = 100;
+                // A voice from the side still reaches the other ear a little.
+                source.spread = 60;
+                source.loop = true;
+                clip = AudioClip.Create("Remote voice", VoicePlayer.Length, 1, VoicePacket.Rate, false);
+                if (!clip) throw new InvalidOperationException("Unity audio output unavailable.");
+                source.clip = clip;
+                source.Play();
+            }
+NEW
+                line = VoiceLine.Start();
+            }
+
+            // Quest: no Unity 3D audio, so no fallback when FMOD can't play a voice.
+            private void OpenUnity() { }
+END
+
+FILE Plugin/ProximityVoice.Distance.cs
+OLD
+                if (!source) return;
+                source.transform.position = near;
+                source.volume = Volume = loud * GameSound.Volume(true);
+                if (Player.Fill(Stream, source.timeSamples, muffle)) clip.SetData(Player.Sound, 0);
+NEW
+                // Quest: only the FMOD line plays voices.
+END

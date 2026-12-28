@@ -1,0 +1,297 @@
+The remaining spots where the PC code leans on .NET or Mono behaviour that IL2CPP objects don't have.
+
+FILE Plugin/Clothes.cs
+OLD
+for (int i = 0; i < colors.Length; i++) colors[i].a = clear[i].g < .04f ? 0 : clear[i].g;
+NEW
+for (int i = 0; i < colors.Length; i++) { var c = colors[i]; c.a = clear[i].g < .04f ? 0 : clear[i].g; colors[i] = c; }
+END
+
+The game passes its own Il2CppSystem.Random.
+FILE Plugin/ExitLoot.cs
+OLD
+FacilityLootTableDef __instance, System.Random __1,
+NEW
+FacilityLootTableDef __instance, global::Il2CppSystem.Random __1,
+END
+
+ArticulationBody was trimmed from the game's build: no joint can have one.
+FILE Plugin/FallenBody.cs
+OLD
+p.PropertyType != typeof(ArticulationBody)
+NEW
+p.PropertyType.Name != "ArticulationBody"
+END
+
+FILE Plugin/FieldStock.cs
+OLD
+!chip.StoredApps.SequenceEqual(port.Apps) ||
+NEW
+!global::CoopIl2Cpp.Managed(chip.StoredApps).SequenceEqual(port.Apps) ||
+END
+FILE Plugin/FieldStock.cs
+OLD
+if (chip.StoredItems.SequenceEqual(defs)) continue;
+NEW
+if (global::CoopIl2Cpp.Managed(chip.StoredItems).Select(a => a?.Pointer).SequenceEqual(defs.Select(a => a?.Pointer))) continue;
+END
+
+OfType tests .NET types; IL2CPP objects come as their declared wrapper (App), so the game's own type test.
+FILE Plugin/FieldVendos.cs
+OLD
+station.Terminal.AllApps.OfType<ItemSpawner>().FirstOrDefault(a => a)
+NEW
+global::CoopIl2Cpp.Managed(station.Terminal.AllApps).Select(a => a?.TryCast<ItemSpawner>()).FirstOrDefault(a => a)
+END
+
+Interfaces are classes in the wrappers: the extension method takes the game interface.
+FILE Plugin/GuestFire.cs
+OLD
+var prefab = round.ProjectileDef.Baked();
+NEW
+var prefab = global::Il2CppFootlong.Ballistics.BakeEcsExt.Baked(round.ProjectileDef.Cast<global::Il2CppFootlong.Ballistics.IBakeEcs>());
+END
+FILE Plugin/Guide.Flight.cs
+OLD
+movementSpeed.Get(actor)
+NEW
+movementSpeed.Get(actor.Cast<global::Il2CppFootlong.ISosigStatProvider>())
+END
+FILE Plugin/RaidBots.Companions.cs
+OLD
+movementSpeed.Get(bot.Body)
+NEW
+movementSpeed.Get(bot.Body.Cast<global::Il2CppFootlong.ISosigStatProvider>())
+END
+
+FILE Plugin/GunSound.cs
+OLD
+var extra = (how.ExtraParameters ?? Array.Empty<(string ParamName, float ParamValue)>())
+NEW
+var extra = (how.ExtraParameters == null ? Array.Empty<(string ParamName, float ParamValue)>() : how.ExtraParameters.Select(p => (ParamName: p.Item1, ParamValue: p.Item2)).ToArray())
+END
+
+The work-order matrix is a two-dimensional IL2CPP array.
+FILE Plugin/OrderGreetings.Assignments.cs
+OLD
+            var original = table.Matrix;
+            var matrix = (WorkOrderDefinition[,])original.Clone();
+NEW
+            var original = table.Matrix;
+            var matrix = global::CoopMatrix<WorkOrderDefinition>.Of(original).Clone();
+END
+FILE Plugin/OrderGreetings.Stories.cs
+OLD
+var matrix = stories.workOrderMatrix.Matrix;
+NEW
+var matrix = global::CoopMatrix<WorkOrderDefinition>.Of(stories.workOrderMatrix.Matrix);
+END
+
+FILE Plugin/OrderGreetings.Procedural.cs
+OLD
+Constraint = Pick(goal.constraintGroups,g => g.incidence),
+                    Reset = Pick(goal.resetConditionGroups,g => g.incidence)
+NEW
+Constraint = Pick(global::CoopIl2Cpp.ToManagedList(goal.constraintGroups),g => g.incidence),
+                    Reset = Pick(global::CoopIl2Cpp.ToManagedList(goal.resetConditionGroups),g => g.incidence)
+END
+
+The loot speed-up rewrites the game's IL, which IL2CPP doesn't have: off on the Quest (same results, slower).
+FILE Plugin/RaidLoad.cs
+OLD
+        [HarmonyPatch]
+        internal static class Loot
+NEW
+        internal static class Loot
+END
+FILE Plugin/RaidLoad.cs
+OLD
+private static Awaitable Next(CancellationToken cancel) =>
+NEW
+private static Awaitable Next(global::Il2CppSystem.Threading.CancellationToken cancel) =>
+END
+
+FILE Plugin/RemoteTarget.cs
+OLD
+manager.CreateEntity(typeof(AITeam))
+NEW
+manager.CreateEntity(global::Unity.Entities.ComponentType.ReadWrite<AITeam>())
+END
+
+FILE Plugin/RoomUpgrades.cs
+OLD
+"/" + d.Levels.Count)));
+NEW
+"/" + d.Levels.Count())));
+END
+FILE Plugin/RoomUpgrades.cs
+OLD
+FlagManager.SetFlagValue(defs[i].Flag, defs[i].Levels.Count);
+NEW
+FlagManager.SetFlagValue(defs[i].Flag, defs[i].Levels.Count());
+END
+
+The game's own handlers, rebuilt with CreateDelegate on PC, are found by their target here.
+FILE Plugin/SceneCleanup.cs
+OLD
+            Sosig.ModifySpeedGlobal -= (Sosig.SpeedModifier)Delegate.CreateDelegate(
+                typeof(Sosig.SpeedModifier),__instance,AccessTools.Method(typeof(GrillWeather),"ModifySosigSpeed"));
+            Sosig.ModifyDamageResistGlobal -= (Sosig.DamageResistModifier)Delegate.CreateDelegate(
+                typeof(Sosig.DamageResistModifier),__instance,AccessTools.Method(typeof(GrillWeather),"ModifySosigDamage"));
+NEW
+            Sosig.ModifySpeedGlobal = global::CoopIl2Cpp.Without(Sosig.ModifySpeedGlobal, __instance, "ModifySosigSpeed");
+            Sosig.ModifyDamageResistGlobal = global::CoopIl2Cpp.Without(Sosig.ModifyDamageResistGlobal, __instance, "ModifySosigDamage");
+END
+FILE Plugin/WristTab.cs
+OLD
+                    var follow = (Action<State>)Delegate.CreateDelegate(typeof(Action<State>), tab,
+                        AccessTools.Method(typeof(WristMenuStateButton), "HandleStateChange"));
+                    handler.OnStateChange = (Action<State>)Delegate.Remove(handler.OnStateChange, follow);
+NEW
+                    handler.OnStateChange = global::CoopIl2Cpp.Without(handler.OnStateChange, tab, "HandleStateChange");
+END
+FILE Plugin/WristTab.cs
+OLD
+bar.Cast<Transform>().LastOrDefault(
+NEW
+global::CoopIl2Cpp.Children(bar).LastOrDefault(
+END
+
+FILE Plugin/SharedHands.cs
+OLD
+            private Transform[] applied;
+NEW
+            private Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Transform> applied;
+END
+FILE Plugin/SharedHands.cs
+OLD
+(!capture && bones != applied)
+NEW
+(!capture && !global::CoopIl2Cpp.SameObject(bones, applied))
+END
+
+A wrapper is not the same .NET object twice over: effects are matched by their IL2CPP object.
+FILE Plugin/SharedItems.Effects.cs
+OLD
+            if (view == null || !effects.Contains(view))
+            {
+                effects.AddEffect(def,behaviorType,state.Seconds,state.Magnitude);
+                view = effects.Last(e => e.Def == def);
+NEW
+            var shown = view;
+            if (shown == null || !global::CoopIl2Cpp.Each<StatusEffect>(effects).Any(e => global::CoopIl2Cpp.SameObject(e, shown)))
+            {
+                effects.AddEffect(def,behaviorType,state.Seconds,state.Magnitude);
+                view = global::CoopIl2Cpp.Each<StatusEffect>(effects).Last(e => e.Def == def);
+END
+
+FILE Plugin/SharedItems.Healing.cs
+OLD
+            Type type = (SerializableType<StatusEffect>)behavior.GetValue(capsule);
+            bool slow = !clear && type == typeof(SlowmoStatusEffect);
+NEW
+            global::Il2CppSystem.Type type = (SerializableType<StatusEffect>)behavior.GetValue(capsule);
+            bool slow = !clear && type != null && type.Equals(global::Il2CppInterop.Runtime.Il2CppType.Of<SlowmoStatusEffect>());
+END
+FILE Plugin/SharedItems.Healing.cs
+OLD
+if (healing && type != typeof(HealingStatusEffect)) return false;
+NEW
+if (healing && (type == null || !type.Equals(global::Il2CppInterop.Runtime.Il2CppType.Of<HealingStatusEffect>()))) return false;
+END
+
+A nullable game struct is Il2CppSystem.Nullable in IL2CPP.
+FILE Plugin/WoundPainter.cs
+OLD
+typeof(Il2CppFootlong.Damage.DamageSummary?));
+NEW
+typeof(global::Il2CppSystem.Nullable<global::Il2CppFootlong.Damage.DamageSummary>));
+END
+FILE Plugin/WoundPainter.cs
+OLD
+float __0, Il2CppFootlong.Damage.DamageSummary? __1)
+NEW
+float __0, global::Il2CppSystem.Nullable<global::Il2CppFootlong.Damage.DamageSummary> __1)
+END
+
+FILE Plugin/HostMerchantFlags.cs
+OLD
+Routed(flag) ? active.values : data.Flags;
+NEW
+Routed(flag) ? active.values : global::CoopIl2Cpp.ToManaged(data.Flags);
+END
+
+Game delegates are classes in the wrappers: called through Invoke, events through add_/remove_.
+FILE Plugin/OrderDeliveries.cs
+OLD
+npc && script && npc.shouldTakeItem(given) &&
+NEW
+npc && script && npc.shouldTakeItem.Invoke(given) &&
+END
+FILE Plugin/OrderDeliveries.cs
+OLD
+if (!def || !npc.shouldTakeItem(def) ||
+NEW
+if (!def || !npc.shouldTakeItem.Invoke(def) ||
+END
+FILE Plugin/OrderDeliveries.ThreatTwo.cs
+OLD
+if (native.shouldTakeItem(threatCell) ||
+NEW
+if (native.shouldTakeItem.Invoke(threatCell) ||
+END
+FILE Plugin/OrderDeliveries.ThreatTwo.cs
+OLD
+!native.shouldTakeItem(shotgunDef) ||
+NEW
+!native.shouldTakeItem.Invoke(shotgunDef) ||
+END
+FILE Plugin/SandboxHandback.cs
+OLD
+gun.CanPullTriggerCheck += BlockTrigger;
+NEW
+gun.add_CanPullTriggerCheck(BlockTrigger);
+END
+FILE Plugin/SandboxHandback.cs
+OLD
+gun.CanPullTriggerCheck -= BlockTrigger;
+NEW
+gun.remove_CanPullTriggerCheck(BlockTrigger);
+END
+FILE Plugin/HubNpc.Actor.cs
+OLD
+(rb.isKinematic,rb.detectCollisions,rb.collisionDetectionMode)
+NEW
+(rb.isKinematic,rb.detectCollisions,global::CoopUnity.CollisionMode(rb))
+END
+FILE Plugin/SharedItems.Healing.cs
+OLD
+healing ? type : typeof(StatusEffect)
+NEW
+healing ? type : global::Il2CppInterop.Runtime.Il2CppType.Of<StatusEffect>()
+END
+
+0.46.0: BepInEx 6's PluginInfo.Instance is an object.
+FILE Plugin/PresencePlugin.BestHost.cs
+OLD
+                    all.AddRange(mod.Instance.Config.Keys.OrderBy(k => k.Section + "/" + k.Key, StringComparer.Ordinal).Select(k => mod.Instance.Config[k]));
+NEW
+                    all.AddRange(((global::BepInEx.BaseUnityPlugin)mod.Instance).Config.Keys.OrderBy(k => k.Section + "/" + k.Key, StringComparer.Ordinal).Select(k => ((global::BepInEx.BaseUnityPlugin)mod.Instance).Config[k]));
+END
+
+0.46.0: NavMesh members the game's build left out (compat/UnityNative.More.cs).
+FILE Plugin/RaidBots.Companions.cs
+OLD
+                var floors = NavMesh.CalculateTriangulation().vertices;
+NEW
+                var floors = global::CoopUnity.NavFloors();
+END
+
+FILE Plugin/RaidBots.Companions.cs
+OLD
+                legs.Move(rage.Way * (pace * Time.deltaTime));
+                if (Time.deltaTime > 0) rage.Run = Vector3.ProjectOnPlane(legs.nextPosition - was, Vector3.up) / Time.deltaTime;
+NEW
+                global::CoopUnity.Move(legs, rage.Way * (pace * Time.deltaTime));
+                if (Time.deltaTime > 0) rage.Run = Vector3.ProjectOnPlane(global::CoopUnity.NextPosition(legs) - was, Vector3.up) / Time.deltaTime;
+END

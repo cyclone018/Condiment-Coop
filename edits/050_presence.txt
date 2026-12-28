@@ -1,0 +1,40 @@
+PresencePlugin and its parts on the Quest.
+- EpicNet's stand-in (no Epic Online Services) has Remove(player) while every caller passes Remove(player, stay):
+  the PC build always has the real one (COOP_EPIC), so the stand-in never had to compile there.
+- An IL2CPP exception reaches .NET as Il2CppException, its type only in the message (MissingReferenceException is
+  Unity's, thrown inside the game).
+- The loot table's GetLootEntry draws from the game's Random (Il2CppSystem.Random) in the IL2CPP build.
+
+FILE Plugin/EpicNet.cs
+OLD
+        internal static void Remove(IPEndPoint player) { }
+NEW
+        internal static void Remove(IPEndPoint player, bool stay = true) { }
+END
+
+FILE Plugin/PresencePlugin.cs
+OLD
+error is not (NullReferenceException or MissingReferenceException or KeyNotFoundException or IndexOutOfRangeException)) return false;
+NEW
+error is not (NullReferenceException or KeyNotFoundException or IndexOutOfRangeException) &&
+                !(error is global::Il2CppInterop.Runtime.Il2CppException ie && ie.Message.Contains("MissingReferenceException"))) return false;
+END
+
+FILE Plugin/PresencePlugin.Lists.cs
+OLD
+                            var random = new System.Random(5);
+NEW
+                            var random = new global::Il2CppSystem.Random(5);
+END
+
+The server's frame settings come back through a tuple; vSyncCount is set through the engine on the Quest
+(compat/UnityNative.cs), which a tuple target can't do.
+
+FILE Plugin/PresencePlugin.Server.cs
+OLD
+            (Application.targetFrameRate, QualitySettings.vSyncCount, Application.runInBackground) = serverBefore;
+NEW
+            Application.targetFrameRate = serverBefore.Item1;
+            QualitySettings.vSyncCount = serverBefore.Item2;
+            Application.runInBackground = serverBefore.Item3;
+END

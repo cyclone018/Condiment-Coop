@@ -1,0 +1,1216 @@
+Transpilers rewrite IL, which IL2CPP methods don't have. Each becomes a call redirect (compat/CoopRedirect.cs): the
+outer game method keeps a frame while it runs, and a prefix on the inner call takes over inside that frame only.
+Every inner call here was checked in the game's ISIL to be a real (not inlined) call.
+
+Harmony's Mono bug with jumps out of try blocks doesn't arise: IL2CPP methods aren't rebuilt from IL.
+FILE Plugin/Jumps.cs
+OLD
+        internal static void Keep(Harmony patch, MethodBase method) =>
+            patch.Patch(method, transpiler: new HarmonyMethod(typeof(Jumps), nameof(Hold)) { priority = Priority.Last });
+NEW
+        internal static void Keep(Harmony patch, MethodBase method) { }
+END
+
+SceneCleanup: UnregisterChild's refresh gets the removed child.
+FILE Plugin/SceneCleanup.cs
+OLD
+                hooks.Patch(AccessTools.Method(typeof(CompoundRigidbody), "UnregisterChild", new[] { typeof(VirtualRigidbody) }),
+                    transpiler: new HarmonyMethod(typeof(SceneCleanup), nameof(GuardRemoval)));
+NEW
+                global::CoopRedirect.Inside(hooks, AccessTools.Method(typeof(CompoundRigidbody), "UnregisterChild", new[] { typeof(VirtualRigidbody) }),
+                    AccessTools.Method(typeof(CompoundRigidbody), nameof(CompoundRigidbody.UpdateInheritedComponents)), nameof(RedirectRefresh), typeof(SceneCleanup));
+END
+FILE Plugin/SceneCleanup.cs
+OLD
+        private static void RefreshAfterRemoval(CompoundRigidbody group, VirtualRigidbody removed)
+NEW
+        private static bool RedirectRefresh(CompoundRigidbody __instance)
+        {
+            var frame = global::CoopRedirect.In(typeof(CompoundRigidbody), "UnregisterChild");
+            if (frame == null || !global::CoopIl2Cpp.SameObject(frame.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase, __instance)) return true;
+            global::CoopRedirect.Bypass(() => RefreshAfterRemoval(__instance, (VirtualRigidbody)frame.Args[0]));
+            return false;
+        }
+
+        private static void RefreshAfterRemoval(CompoundRigidbody group, VirtualRigidbody removed)
+END
+
+OrderCredit: the game reads the shooter's health, head, effects and entity straight from Player's fields (IL2CPP
+inlined the getters, so there is no call to redirect). While a guest's event is checked, those fields hold the
+guest's values; they go back as soon as the check ends. The hand check is a real call and is redirected.
+FILE Plugin/OrderCredit.cs
+OLD
+                var patch = new HarmonyMethod(typeof(OrderCredit), nameof(TeamCheck));
+                foreach (var type in new[] { typeof(GenericWorkOrderScript), typeof(ProcGenWorkOrderScript) })
+                {
+                    hooks.Patch(AccessTools.Method(type, "OnEventTracked"), transpiler: patch);
+                    Jumps.Keep(hooks, AccessTools.Method(type, "OnEventTracked"));
+                }
+NEW
+                foreach (var type in new[] { typeof(GenericWorkOrderScript), typeof(ProcGenWorkOrderScript) })
+                    hooks.Patch(AccessTools.Method(type, "OnEventTracked"),
+                        prefix: new HarmonyMethod(typeof(OrderCredit), nameof(SwapKiller)), finalizer: new HarmonyMethod(typeof(OrderCredit), nameof(RestorePlayer)));
+END
+FILE Plugin/OrderCredit.cs
+OLD
+                    prefix: new HarmonyMethod(typeof(OrderCredit), nameof(ActorConditions)),
+                    transpiler: new HarmonyMethod(typeof(OrderCredit), nameof(ActorFilters)));
+                Jumps.Keep(hooks, AccessTools.Method(typeof(EventTracker), nameof(EventTracker.IsEventValid),
+                    new[] { typeof(EventTracker.EventType), typeof(List<EventFilter>), typeof(object), typeof(bool), typeof(object[]) }));
+NEW
+                    prefix: new HarmonyMethod(typeof(OrderCredit), nameof(ActorConditions)));
+                var valid = AccessTools.Method(typeof(EventTracker), nameof(EventTracker.IsEventValid),
+                    new[] { typeof(EventTracker.EventType), typeof(List<EventFilter>), typeof(object), typeof(bool), typeof(object[]) });
+                hooks.Patch(valid, prefix: new HarmonyMethod(typeof(OrderCredit), nameof(SwapActor)) { priority = Priority.Low },
+                    finalizer: new HarmonyMethod(typeof(OrderCredit), nameof(RestorePlayer)));
+                global::CoopRedirect.Inside(hooks, valid, AccessTools.Method(typeof(EventTracker), "CheckHandForInteractable"), nameof(RedirectHand), typeof(OrderCredit));
+END
+FILE Plugin/OrderCredit.cs
+OLD
+        private static (EventTracker.EventType Kind, object[] Data, RemoteTarget Actor) dispatch;
+NEW
+        private static (EventTracker.EventType Kind, object[] Data, RemoteTarget Actor) dispatch;
+        private static IntPtr dispatchNative;
+
+        // The actor of an event the game is checking: its data is the IL2CPP array the mod passed to Track.
+        internal static RemoteTarget ActorOf(EventTracker.EventType kind, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> data)
+        {
+            if (kind == EventTracker.EventType.Kill)
+                return data != null && data.Length > 1 && global::CoopIl2Cpp.Typed(data[1]) is DamageSource damage ? Guest(damage.entity) : null;
+            return data != null && kind == dispatch.Kind && data.Pointer == dispatchNative ? dispatch.Actor : null;
+        }
+
+        private sealed class Saved { internal float Health; internal Transform Head; internal StatusEffectCollection Effects; internal Entity Entity; internal bool Fields, Id; }
+        private static Transform proxyHead;
+        private static void SwapActor(EventTracker.EventType __0, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> __4, out Saved __state)
+        {
+            __state = null;
+            var actor = ActorOf(__0, __4);
+            var player = Singleton<Player>.I;
+            if (actor == null || !player) return;
+            if (!proxyHead)
+            {
+                var go = new GameObject("Co-op actor head") { hideFlags = HideFlags.HideAndDontSave };
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                proxyHead = go.transform;
+            }
+            proxyHead.position = __0 == EventTracker.EventType.Visit ? VisitHead(actor.OrderFrame) : actor.HeadPosition;
+            __state = new Saved { Health = player._currentHealth, Head = player._transHead, Effects = player._statusEffectCollection, Fields = true };
+            player._currentHealth = actor.Health;
+            player._transHead = proxyHead;
+            var own = effects?.EffectsFor(actor.Member);
+            if (own != null) player._statusEffectCollection = own;
+        }
+        private static void SwapKiller(EventTracker.EventType __0, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> __2, out Saved __state)
+        {
+            __state = null;
+            var actor = __0 == EventTracker.EventType.Kill ? ActorOf(__0, __2) : null;
+            var player = Singleton<Player>.I;
+            if (actor == null || !player) return;
+            __state = new Saved { Entity = player._AIEntity_k__BackingField, Id = true };
+            player._AIEntity_k__BackingField = actor.Id;
+        }
+        private static Exception RestorePlayer(Exception __exception, Saved __state)
+        {
+            var player = Singleton<Player>.I;
+            if (__state != null && player)
+            {
+                if (__state.Fields) { player._currentHealth = __state.Health; player._transHead = __state.Head; player._statusEffectCollection = __state.Effects; }
+                if (__state.Id) player._AIEntity_k__BackingField = __state.Entity;
+            }
+            return __exception;
+        }
+        private static bool RedirectHand(EventTracker __instance, EventFilter __0, InteractionHand __1, ref bool __result)
+        {
+            var frame = global::CoopRedirect.In(typeof(EventTracker), nameof(EventTracker.IsEventValid));
+            if (frame == null) return true;
+            var kind = (EventTracker.EventType)frame.Args[0];
+            var data = frame.Args[4] as Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object>;
+            var actor = ActorOf(kind, data);
+            if (actor == null) return true;
+            __result = global::CoopRedirect.Bypass(() => ActorHandOf(actor, __instance, __0, __1));
+            return false;
+        }
+END
+FILE Plugin/OrderCredit.cs
+OLD
+                dispatch = (kind,data,actor);
+                if (isolatedTrial == null) { tracker.Track(kind,source,data); Counted++; }
+                else isolatedTrial(kind,source,data);
+            }
+            finally { dispatch = previous; }
+NEW
+                var native = global::CoopIl2Cpp.Objects(data);
+                var previousNative = dispatchNative;
+                dispatch = (kind,data,actor);
+                dispatchNative = native.Pointer;
+                try
+                {
+                    if (isolatedTrial == null) { tracker.Track(kind,source,native); Counted++; }
+                    else isolatedTrial(kind,source,data);
+                }
+                finally { dispatchNative = previousNative; }
+            }
+            finally { dispatch = previous; }
+END
+
+The conditions prefix takes the game's own list and array.
+FILE Plugin/OrderCredit.Conditions.cs
+OLD
+        private static bool ActorConditions(EventTracker.EventType __0,ref List<EventFilter> __1,
+            object[] __4,ref bool __result)
+        {
+            if (__1 == null || __1.Count == 0) return true;
+            if (__0 == EventTracker.EventType.Give && OrderDeliveries.RejectOtherDelivery(__1,__4))
+            {
+                __result = false;
+                return false;
+            }
+            var actor = Actor(__0,__4);
+            if (actor == null) return true;
+            List<EventFilter> rest = null;
+NEW
+        private static bool ActorConditions(EventTracker.EventType __0,ref global::Il2CppSystem.Collections.Generic.List<EventFilter> __1,
+            Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> __4,ref bool __result)
+        {
+            if (__1 == null || __1.Count == 0) return true;
+            if (__0 == EventTracker.EventType.Give && OrderDeliveries.RejectOtherDelivery(global::CoopIl2Cpp.ToManagedList(__1),global::CoopIl2Cpp.Typed(__4)))
+            {
+                __result = false;
+                return false;
+            }
+            var actor = ActorOf(__0,__4);
+            if (actor == null) return true;
+            global::Il2CppSystem.Collections.Generic.List<EventFilter> rest = null;
+END
+FILE Plugin/OrderCredit.Conditions.cs
+OLD
+        private static bool ActorHand(EventTracker tracker,EventFilter filter,InteractionHand hand,
+            EventTracker.EventType kind,object[] data)
+        {
+            var actor = Actor(kind,data);
+            if (actor == null) return NativeHand(tracker,filter,hand);
+NEW
+        private static bool ActorHandOf(RemoteTarget actor,EventTracker tracker,EventFilter filter,InteractionHand hand)
+        {
+END
+FILE Plugin/OrderCredit.cs
+OLD
+op.operand = AccessTools.Method(typeof(OrderCredit),nameof(ActorHand));
+NEW
+op.operand = AccessTools.Method(typeof(OrderCredit),nameof(ActorHandOf));
+END
+
+SharedItems.Muscle: melee hits read the holder's strength. The kinematic test is a real call; the strength lookup
+goes through the interface to StatusEffectCollection.TryGetStatusEffect, patched on the concrete class.
+FILE Plugin/SharedItems.Muscle.cs
+OLD
+                var route = new HarmonyMethod(typeof(SharedItems),nameof(RouteMelee));
+                muscleHooks.Patch(AccessTools.Method(typeof(MeleeWeapon),"OnCollisionEnter"),transpiler:route);
+                Jumps.Keep(muscleHooks,AccessTools.Method(typeof(MeleeWeapon),"OnCollisionEnter"));
+                muscleHooks.Patch(AccessTools.Method(typeof(MeleeWeapon),"GetBluntDamageMultiplier"),transpiler:route);
+                muscleHooks.Patch(AccessTools.Method(typeof(MeleeWeapon),nameof(MeleeWeapon.GetCutEffectivenessMultiplier)),transpiler:route);
+NEW
+                global::CoopRedirect.Inside(muscleHooks, AccessTools.Method(typeof(MeleeWeapon),"OnCollisionEnter"),
+                    AccessTools.PropertyGetter(typeof(Rigidbody),nameof(Rigidbody.isKinematic)), nameof(RedirectKinematic), typeof(SharedItems));
+                var lookup = AccessTools.Method(typeof(StatusEffectCollection),nameof(StatusEffectCollection.TryGetStatusEffect));
+                global::CoopRedirect.Track(muscleHooks, AccessTools.Method(typeof(MeleeWeapon),"GetBluntDamageMultiplier"));
+                global::CoopRedirect.Track(muscleHooks, AccessTools.Method(typeof(MeleeWeapon),nameof(MeleeWeapon.GetCutEffectivenessMultiplier)));
+                muscleHooks.Patch(lookup, prefix: new HarmonyMethod(typeof(SharedItems),nameof(RedirectStrength)));
+END
+FILE Plugin/SharedItems.Muscle.cs
+OLD
+        private static bool IgnoreKinematic(Rigidbody body, MeleeWeapon weapon) =>
+NEW
+        private static bool RedirectKinematic(Rigidbody __instance, ref bool __result)
+        {
+            var frame = global::CoopRedirect.In(typeof(MeleeWeapon), "OnCollisionEnter");
+            if (frame == null || muscleHost == null) return true;
+            var weapon = (frame.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<MeleeWeapon>();
+            if (!weapon) return true;
+            __result = global::CoopRedirect.Bypass(() => IgnoreKinematic(__instance, weapon));
+            return false;
+        }
+        private static bool RedirectStrength(StatusEffectCollection __instance, StatusEffectDef __0, ref StatusEffect __1, ref bool __result)
+        {
+            if (muscleHost == null) return true;
+            var frame = global::CoopRedirect.In(null, "GetBluntDamageMultiplier") ?? global::CoopRedirect.In(null, nameof(MeleeWeapon.GetCutEffectivenessMultiplier));
+            var weapon = (frame?.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<MeleeWeapon>();
+            if (!weapon) return true;
+            StatusEffect found = null;
+            __result = global::CoopRedirect.Bypass(() => ReadStrength(__instance, __0, out found, weapon));
+            __1 = found;
+            return false;
+        }
+
+        private static bool IgnoreKinematic(Rigidbody body, MeleeWeapon weapon) =>
+END
+
+SharedTriggers: a guest's shot through a shared gun is credited to the guest. Fire's Track call is redirected.
+FILE Plugin/SharedTriggers.cs
+OLD
+                    prefix: new HarmonyMethod(typeof(SharedTriggers), nameof(Begin)),
+                    transpiler: new HarmonyMethod(typeof(SharedTriggers), nameof(RouteShot)),
+                    finalizer: new HarmonyMethod(typeof(SharedTriggers), nameof(End)));
+NEW
+                    prefix: new HarmonyMethod(typeof(SharedTriggers), nameof(Begin)),
+                    finalizer: new HarmonyMethod(typeof(SharedTriggers), nameof(End)));
+                global::CoopRedirect.Inside(patch, AccessTools.Method(typeof(FirearmBase), nameof(FirearmBase.Fire)),
+                    AccessTools.Method(typeof(EventTracker), nameof(EventTracker.Track)), nameof(RedirectShot), typeof(SharedTriggers));
+END
+FILE Plugin/SharedTriggers.cs
+OLD
+        private static void TrackShot(EventTracker tracker, EventTracker.EventType kind, object source, object[] data)
+NEW
+        private static bool RedirectShot(EventTracker __instance, EventTracker.EventType __0, Il2CppSystem.Object __1,
+            Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> __2)
+        {
+            if (global::CoopRedirect.In(null, nameof(FirearmBase.Fire)) == null || __0 != EventTracker.EventType.Shoot ||
+                firing == null || !global::CoopIl2Cpp.SameObject(__1, firing.Gun)) return true;
+            var data = global::CoopIl2Cpp.Typed(__2) ?? new object[0];
+            global::CoopRedirect.Bypass(() =>
+            {
+                if (RangeScores.InRange) { if (firing.Shooter.Active) RangeScores.GuestShot(firing.Eye); }
+                else OrderCredit.TrackActor(__instance, firing.Shooter, __0, firing.Gun, data);
+            });
+            return false;
+        }
+
+        private static void TrackShot(EventTracker tracker, EventTracker.EventType kind, object source, object[] data)
+END
+
+RoomUpgrades: the level reads inside these game methods give the room's (or squad's) level; AddCurrency's cap read
+gives the room's caps. One prefix on GetFlagValue serves them all, and the other player's vendo screens first.
+FILE Plugin/RoomUpgrades.cs
+OLD
+            patch.Patch(AccessTools.Method(typeof(RecyclR), "UpdateItems"), transpiler: Hook(nameof(SquadLevel)));
+            patch.Patch(AccessTools.Method(typeof(Store), "GetDiscountMultiplier"), transpiler: Hook(nameof(RoomLevel)));
+            patch.Patch(AccessTools.Method(typeof(EconomyManager), nameof(EconomyManager.GetCurrencyCaps)), transpiler: Hook(nameof(RoomLevel)));
+            // The size of the extraction container, chosen while a level loads.
+            var container = AccessTools.Method(AccessTools.FirstInner(typeof(PneumaticStation), t => t.Name.Contains("CreateContainer")), "MoveNext");
+            patch.Patch(container, transpiler: Hook(nameof(RoomLevel)));
+            Jumps.Keep(patch, container);
+            patch.Patch(AccessTools.PropertyGetter(typeof(InVentO), "ValidPageCount"), transpiler: Hook(nameof(RoomLevel)));
+            patch.Patch(AccessTools.Method(typeof(EconomyManager), nameof(EconomyManager.AddCurrency)), transpiler: Hook(nameof(KeepFull)));
+NEW
+            global::CoopRedirect.Track(patch, AccessTools.Method(typeof(RecyclR), "UpdateItems"));
+            global::CoopRedirect.Track(patch, AccessTools.Method(typeof(Store), "GetDiscountMultiplier"));
+            global::CoopRedirect.Track(patch, AccessTools.Method(typeof(EconomyManager), nameof(EconomyManager.GetCurrencyCaps)));
+            // The size of the extraction container, chosen while a level loads.
+            containerType = AccessTools.FirstInner(typeof(PneumaticStation), t => t.Name.Contains("CreateContainer"));
+            global::CoopRedirect.Track(patch, AccessTools.Method(containerType, "MoveNext"));
+            global::CoopRedirect.Track(patch, AccessTools.PropertyGetter(typeof(InVentO), "ValidPageCount"));
+            global::CoopRedirect.Inside(patch, AccessTools.Method(typeof(EconomyManager), nameof(EconomyManager.AddCurrency)),
+                AccessTools.Method(typeof(EconomyManager), nameof(EconomyManager.GetCurrencyCaps)), nameof(RedirectCaps), typeof(RoomUpgrades));
+            patch.Patch(read, prefix: Hook(nameof(RedirectLevel)));
+END
+FILE Plugin/RoomUpgrades.cs
+OLD
+        internal static int OfRoom(FacilityFlagDef flag)
+NEW
+        private static Type containerType;
+        [ThreadStatic] private static bool leveling, capping;
+        private static bool RedirectLevel(FacilityFlagDef __0, ref int __result)
+        {
+            if (leveling || !__0) return true;
+            Func<FacilityFlagDef, int> to = null;
+            if (FriendVendo.Scoped) to = FriendVendo.ScopedLevel;
+            else
+                foreach (var f in global::CoopRedirect.Frames)
+                {
+                    var t = f.Method.DeclaringType; var n = f.Method.Name;
+                    if (t == typeof(RecyclR) && n == "UpdateItems") { to = OfSquad; break; }
+                    if (t == typeof(Store) && n == "GetDiscountMultiplier" || t == typeof(EconomyManager) && n == nameof(EconomyManager.GetCurrencyCaps) ||
+                        t == typeof(InVentO) && n == "get_ValidPageCount" || t == containerType && n == "MoveNext") { to = OfRoom; break; }
+                }
+            if (to == null) return true;
+            leveling = true;
+            try { __result = to(__0); } finally { leveling = false; }
+            return false;
+        }
+        private static bool RedirectCaps(ref Currencies __result)
+        {
+            if (capping || global::CoopRedirect.In(typeof(EconomyManager), nameof(EconomyManager.AddCurrency)) == null) return true;
+            capping = true;
+            try { __result = RoomFor(); } finally { capping = false; }
+            return false;
+        }
+
+        internal static int OfRoom(FacilityFlagDef flag)
+END
+
+FriendVendo: the upgrade screens of another player's vendo show its owner's levels (RoomUpgrades' prefix asks).
+FILE Plugin/FriendVendo.cs
+OLD
+                patch.Patch(AccessTools.Method(type, name), prefix: Hook(hook), finalizer: Hook(nameof(Leave)), transpiler: Hook(nameof(OwnerLevel)));
+NEW
+                patch.Patch(AccessTools.Method(type, name), prefix: Hook(hook), finalizer: Hook(nameof(Leave)));
+END
+FILE Plugin/FriendVendo.cs
+OLD
+        private static int Level(FacilityFlagDef flag) =>
+NEW
+        internal static bool Scoped => scope != null;
+        internal static int ScopedLevel(FacilityFlagDef flag) => scope.LevelOf(flag);
+        private static int Level(FacilityFlagDef flag) =>
+END
+
+HostMerchantFlags: while the game reads or writes a merchant flag the host routes, FlagsSaveData's dictionary is the
+routed one (its clamping, overrides, events and callbacks all still run) and that write's save is skipped. Store.Start's
+level read goes through ReadRoot.
+FILE Plugin/HostMerchantFlags.cs
+OLD
+                var redirect = new HarmonyMethod(typeof(HostMerchantFlags),nameof(RouteFlags));
+                patch.Patch(AccessTools.Method(typeof(FlagManager),nameof(FlagManager.GetFlagValue)),transpiler:redirect);
+                patch.Patch(AccessTools.Method(typeof(FlagManager),nameof(FlagManager.SetFlagValue)),transpiler:redirect);
+                patch.Patch(AccessTools.Method(typeof(Store),"Start"),
+                    transpiler:new HarmonyMethod(typeof(HostMerchantFlags),nameof(RouteRoot)));
+NEW
+                var swapIn = new HarmonyMethod(typeof(HostMerchantFlags),nameof(SwapIn));
+                var swapOut = new HarmonyMethod(typeof(HostMerchantFlags),nameof(SwapOut));
+                patch.Patch(AccessTools.Method(typeof(FlagManager),nameof(FlagManager.GetFlagValue)),prefix:swapIn,finalizer:swapOut);
+                patch.Patch(AccessTools.Method(typeof(FlagManager),nameof(FlagManager.SetFlagValue)),prefix:swapIn,finalizer:swapOut);
+                patch.Patch(AccessTools.Method(typeof(global::Il2CppFootlong.Save.VersionedJsonSaveComponent),"SetDirtyAndSave",Type.EmptyTypes),
+                    prefix:new HarmonyMethod(typeof(HostMerchantFlags),nameof(SkipSave)));
+                global::CoopRedirect.Inside(patch,AccessTools.Method(typeof(Store),"Start"),
+                    AccessTools.Method(typeof(FlagManager),nameof(FlagManager.GetFlagValue)),nameof(RedirectRoot),typeof(HostMerchantFlags));
+END
+FILE Plugin/HostMerchantFlags.cs
+OLD
+        private static bool Routed(FacilityFlagDef flag) =>
+NEW
+        [ThreadStatic] private static int swapDepth;
+        [ThreadStatic] private static bool rooting;
+        private static global::Il2CppSystem.Collections.Generic.Dictionary<ExternalReference,int> nativeFlags;
+        private static FlagManager.FlagsSaveData swapped;
+        private static void SwapIn(FacilityFlagDef __0, out bool __state)
+        {
+            __state = false;
+            if (active == null || !Routed(__0)) return;
+            if (swapDepth++ == 0)
+            {
+                swapped = CampaignOrders.LiveFlags();
+                nativeFlags = swapped._Flags_k__BackingField;
+                var routed = new global::Il2CppSystem.Collections.Generic.Dictionary<ExternalReference,int>();
+                foreach (var p in active.values) routed[p.Key] = p.Value;
+                swapped._Flags_k__BackingField = routed;
+            }
+            __state = true;
+        }
+        private static Exception SwapOut(Exception __exception, bool __state)
+        {
+            if (!__state || --swapDepth > 0) return __exception;
+            var routed = swapped._Flags_k__BackingField;
+            swapped._Flags_k__BackingField = nativeFlags;
+            swapped = null; nativeFlags = null;
+            if (active != null && routed != null)
+            {
+                active.values.Clear();
+                foreach (var p in global::CoopIl2Cpp.Managed(routed)) active.values[p.Key] = p.Value;
+            }
+            return __exception;
+        }
+        private static bool SkipSave(global::Il2CppFootlong.Save.VersionedJsonSaveComponent __instance) =>
+            swapDepth == 0 || swapped == null || !global::CoopIl2Cpp.SameObject(__instance, swapped);
+        private static bool RedirectRoot(FacilityFlagDef __0, ref int __result)
+        {
+            if (rooting) return true;
+            var frame = global::CoopRedirect.In(typeof(Store), "Start");
+            if (frame == null) return true;
+            var shop = (frame.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<Store>();
+            rooting = true;
+            try { __result = ReadRoot(__0, shop); } finally { rooting = false; }
+            return false;
+        }
+
+        private static bool Routed(FacilityFlagDef flag) =>
+END
+
+RescueRoom: the trapped NPC room's flag read (layout) and write (set free) go through the mod. IL2CPP names the
+state machine _ModifyLayout_d__7 (RETUBED's build calls it CG_ModifyLayout_d__7).
+FILE Plugin/RescueRoom.cs
+OLD
+            var state = AccessTools.Inner(typeof(LevelLayoutModifierTrappedNPC),"CG_ModifyLayout_d__7")
+                ?? throw new MissingMemberException("Missing trapped NPC layout state machine.");
+            patch.Patch(AccessTools.Method(state,"MoveNext"),
+                transpiler:new HarmonyMethod(typeof(CampaignTravel),nameof(RescueLayoutRead)));
+NEW
+            var state = AccessTools.Inner(typeof(LevelLayoutModifierTrappedNPC),"_ModifyLayout_d__7")
+                ?? throw new MissingMemberException("Missing trapped NPC layout state machine.");
+            rescueState = state;
+            global::CoopRedirect.Inside(patch,AccessTools.Method(state,"MoveNext"),
+                AccessTools.Method(typeof(FlagManager),nameof(FlagManager.GetFlagValue)),nameof(RedirectRescueRead),typeof(CampaignTravel));
+END
+FILE Plugin/RescueRoom.cs
+OLD
+                patch.Patch(AccessTools.Method(typeof(TrappedNPC),"SetFree"),prefix:permit,
+                    transpiler:new HarmonyMethod(typeof(CampaignTravel),nameof(RescueGuestWrite)));
+NEW
+                patch.Patch(AccessTools.Method(typeof(TrappedNPC),"SetFree"),prefix:permit);
+                global::CoopRedirect.Inside(patch,AccessTools.Method(typeof(TrappedNPC),"SetFree"),
+                    AccessTools.Method(typeof(FlagManager),nameof(FlagManager.SetFlagValue)),nameof(RedirectRescueWrite),typeof(CampaignTravel));
+END
+FILE Plugin/RescueRoom.cs
+OLD
+        private static int ReadRescueFlag(FacilityFlagDef flag)
+NEW
+        private static Type rescueState;
+        [ThreadStatic] private static bool rescuing;
+        private static bool RedirectRescueRead(FacilityFlagDef __0, ref int __result)
+        {
+            if (rescuing || global::CoopRedirect.In(rescueState, "MoveNext") == null) return true;
+            rescuing = true;
+            try { __result = ReadRescueFlag(__0); } finally { rescuing = false; }
+            return false;
+        }
+        private static bool RedirectRescueWrite(FacilityFlagDef __0, int __1, bool __2)
+        {
+            if (rescuing || global::CoopRedirect.In(typeof(TrappedNPC), "SetFree") == null) return true;
+            rescuing = true;
+            try { WriteRescueFlag(__0, __1, __2); } finally { rescuing = false; }
+            return false;
+        }
+
+        private static int ReadRescueFlag(FacilityFlagDef flag)
+END
+
+HostShopRoll: the box the shop just made for a template is recorded.
+FILE Plugin/HostShopRoll.cs
+OLD
+                patch.Patch(AccessTools.Method(typeof(Store),"TrySpawnItemFixedPrice"),
+                    transpiler:new HarmonyMethod(typeof(HostShopRoll),nameof(WatchCreation)));
+NEW
+                global::CoopRedirect.Track(patch,AccessTools.Method(typeof(Store),"TrySpawnItemFixedPrice"));
+                patch.Patch(AccessTools.Method(typeof(Items),nameof(Items.SpawnItem),new[]{ typeof(ItemDef) }),
+                    postfix:new HarmonyMethod(typeof(HostShopRoll),nameof(Created)));
+END
+FILE Plugin/HostShopRoll.cs
+OLD
+        private static void Record(GameObject item,Store owner)
+NEW
+        private static void Created(GameObject __result)
+        {
+            var frame = global::CoopRedirect.In(typeof(Store), "TrySpawnItemFixedPrice");
+            var owner = (frame?.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<Store>();
+            if (owner) Record(__result, owner);
+        }
+
+        private static void Record(GameObject item,Store owner)
+END
+
+HubShopRuntime: a restock's end is seen when its state machine finishes (state -2). A restock that throws is not told
+apart from one that succeeds here.
+FILE Plugin/HubShopRuntime.cs
+OLD
+                var machine = typeof(Store).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+                    .Single(t => t.Name == "CG_RestockStoreAsync_d__16");
+                patch.Patch(AccessTools.Method(machine,"MoveNext"),transpiler:Hook(nameof(ObserveRestockEnd)));
+NEW
+                patch.Patch(AccessTools.Method(typeof(global::Il2CppFootlong.Store._RestockStoreAsync_d__16),"MoveNext"),
+                    postfix:Hook(nameof(RestockStep)));
+END
+FILE Plugin/HubShopRuntime.cs
+OLD
+        private static void Finished(Store store,bool fault)
+NEW
+        private static void RestockStep(global::Il2CppFootlong.Store._RestockStoreAsync_d__16 __instance)
+        {
+            if (__instance == null || __instance.__1__state != -2) return;
+            Finished(__instance.__4__this, false);
+        }
+
+        private static void Finished(Store store,bool fault)
+END
+
+OrderDeliveries: an NPC's search for an offered item, and Tick's Give event, go through the mod.
+FILE Plugin/OrderDeliveries.cs
+OLD
+                foreach (var method in new[] {nameof(Take.PriorityTick),nameof(Take.Tick)})
+                    hooks.Patch(AccessTools.Method(typeof(Take),method),
+                        transpiler:new HarmonyMethod(typeof(OrderDeliveries),nameof(Intercept)));
+NEW
+                foreach (var method in new[] {nameof(Take.PriorityTick),nameof(Take.Tick)})
+                    global::CoopRedirect.Track(hooks,AccessTools.Method(typeof(Take),method));
+                hooks.Patch(AccessTools.Method(typeof(Take),"FindOfferedItem"),prefix:new HarmonyMethod(typeof(OrderDeliveries),nameof(RedirectFind)));
+                global::CoopRedirect.Inside(hooks,AccessTools.Method(typeof(Take),nameof(Take.Tick)),
+                    AccessTools.Method(typeof(EventTracker),nameof(EventTracker.Track)),nameof(RedirectTrack),typeof(OrderDeliveries));
+END
+FILE Plugin/OrderDeliveries.cs
+OLD
+        private static bool Find(Take npc,out GameObject obj,out ItemDef item)
+NEW
+        private static global::CoopRedirect.Frame TickOf(Take npc)
+        {
+            foreach (var f in global::CoopRedirect.Frames)
+                if (f.Method.DeclaringType == typeof(Take) && (f.Method.Name == nameof(Take.Tick) || f.Method.Name == nameof(Take.PriorityTick)))
+                    return global::CoopIl2Cpp.SameObject(f.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase, npc) ? f : null;
+            return null;
+        }
+        private static bool RedirectFind(Take __instance, ref GameObject __0, ref ItemDef __1, ref bool __result)
+        {
+            if (TickOf(__instance) == null) return true;
+            GameObject obj = null; ItemDef item = null;
+            __result = global::CoopRedirect.Bypass(() => Find(__instance, out obj, out item));
+            __0 = obj; __1 = item;
+            return false;
+        }
+        private static bool RedirectTrack(EventTracker __instance, Event __0, Il2CppSystem.Object __1,
+            Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<Il2CppSystem.Object> __2)
+        {
+            var frame = global::CoopRedirect.In(typeof(Take), nameof(Take.Tick));
+            var npc = (frame?.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<Take>();
+            if (!npc) return true;
+            var data = global::CoopIl2Cpp.Typed(__2) ?? new object[0];
+            global::CoopRedirect.Bypass(() => Track(__instance, __0, global::CoopIl2Cpp.Typed(__1), data, npc));
+            return false;
+        }
+        // the delivery being dispatched, by content (the native array is a copy of the mod's)
+        private static bool SameData(object[] a, object[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (!(ReferenceEquals(a[i], b[i]) || a[i] is Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase x && b[i] is Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase y && x.Pointer == y.Pointer || Equals(a[i], b[i]))) return false;
+            return true;
+        }
+
+        private static bool Find(Take npc,out GameObject obj,out ItemDef item)
+END
+FILE Plugin/OrderDeliveries.cs
+OLD
+            if (current == null || data == null || !ReferenceEquals(current.delivery,data) ||
+NEW
+            if (current == null || data == null || !current.dispatching || !SameData(current.delivery,data) ||
+END
+
+OrderRewards: CompleteWorkOrder's payout goes to Share, and its currency and experience awards are skipped (the first
+of each, in that order, as on PC). Locked sequential steps of a paired order are kept out of the event loop by giving
+them an action no event has while the event is processed (PC reads them as completed; IL2CPP inlined that read).
+FILE Plugin/OrderRewards.cs
+OLD
+                        postfix:new HarmonyMethod(typeof(OrderRewards),nameof(AfterEvent)),
+                        transpiler:new HarmonyMethod(typeof(OrderRewards),nameof(GateSteps)));
+NEW
+                        prefix:new HarmonyMethod(typeof(OrderRewards),nameof(LockSteps)),
+                        postfix:new HarmonyMethod(typeof(OrderRewards),nameof(AfterEvent)),
+                        finalizer:new HarmonyMethod(typeof(OrderRewards),nameof(UnlockSteps)));
+END
+FILE Plugin/OrderRewards.cs
+OLD
+                    prefix:new HarmonyMethod(typeof(OrderRewards),nameof(Begin)),
+                    finalizer:new HarmonyMethod(typeof(OrderRewards),nameof(End)),
+                    transpiler: new HarmonyMethod(typeof(OrderRewards), nameof(Route)));
+NEW
+                    prefix:new HarmonyMethod(typeof(OrderRewards),nameof(Begin)),
+                    finalizer:new HarmonyMethod(typeof(OrderRewards),nameof(End)));
+                var complete = AccessTools.Method(typeof(WorkOrderManager), "CompleteWorkOrder", new[] { typeof(Data) });
+                global::CoopRedirect.Inside(hooks, complete, AccessTools.Method(typeof(InventoryManager), "DumpInInventory", new[]{ typeof(global::Il2CppSystem.Collections.Generic.List<LootItem>) }),
+                    nameof(RedirectDump), typeof(OrderRewards));
+                global::CoopRedirect.Inside(hooks, complete, AccessTools.Method(typeof(EconomyManager), "AddCurrency"), nameof(RedirectCurrency), typeof(OrderRewards));
+                global::CoopRedirect.Inside(hooks, complete, AccessTools.Method(typeof(ExperienceManager), "AwardExperience"), nameof(RedirectExperience), typeof(OrderRewards));
+END
+FILE Plugin/OrderRewards.cs
+OLD
+        private static bool SkipStep(WorkOrderDefinition.WorkOrderObjective step,ProcGenWorkOrderScript script)
+NEW
+        private static global::CoopRedirect.Frame Completing() =>
+            global::CoopRedirect.In(typeof(WorkOrderManager), "CompleteWorkOrder") is { } f && f.Args.Length == 1 && f.Args[0] is Data ? f : null;
+        private static bool RedirectDump(InventoryManager __instance, global::Il2CppSystem.Collections.Generic.List<LootItem> __0)
+        {
+            var frame = Completing();
+            if (frame == null || frame.State.ContainsKey("dump")) return true;
+            frame.State["dump"] = true;
+            global::CoopRedirect.Bypass(() => Share(__instance, global::CoopIl2Cpp.ToManagedList(__0), (Data)frame.Args[0]));
+            return false;
+        }
+        private static bool RedirectCurrency()
+        {
+            var frame = Completing();
+            if (frame == null || !frame.State.ContainsKey("dump") || frame.State.ContainsKey("currency")) return true;
+            frame.State["currency"] = true;
+            return false;
+        }
+        private static bool RedirectExperience()
+        {
+            var frame = Completing();
+            if (frame == null || !frame.State.ContainsKey("currency") || frame.State.ContainsKey("experience")) return true;
+            frame.State["experience"] = true;
+            return false;
+        }
+
+        private const EventTracker.EventType NoEvent = (EventTracker.EventType)int.MaxValue;
+        private static void LockSteps(ProcGenWorkOrderScript __instance, out List<(WorkOrderDefinition.WorkOrderObjective Step, EventTracker.EventType Action)> __state)
+        {
+            __state = null;
+            var source = __instance.workOrderData;
+            if (source?.objectives == null) return;
+            foreach (var step in source.objectives)
+                if (step != null && !step.isCompleted && SkipStep(step, __instance))
+                {
+                    (__state ??= new()).Add((step, step.objectiveAction));
+                    step.objectiveAction = NoEvent;
+                }
+        }
+        private static Exception UnlockSteps(Exception __exception, List<(WorkOrderDefinition.WorkOrderObjective Step, EventTracker.EventType Action)> __state)
+        {
+            if (__state != null)
+                foreach (var (step, action) in __state) if (step.objectiveAction == NoEvent) step.objectiveAction = action;
+            return __exception;
+        }
+
+        private static bool SkipStep(WorkOrderDefinition.WorkOrderObjective step,ProcGenWorkOrderScript script)
+END
+
+GuestFire: the projectile a guest's gun builds is seen where Fire ignores its own colliders. Fire's velocity roll is
+peeked (Random's state is put back, so the game draws the same number) when Fire reads the round's variance.
+FILE Plugin/GuestFire.cs
+OLD
+                patch.Patch(AccessTools.Method(typeof(FirearmBase), nameof(FirearmBase.Fire)),
+                    transpiler: new HarmonyMethod(typeof(GuestFire), nameof(Observe)));
+NEW
+                var fire = AccessTools.Method(typeof(FirearmBase), nameof(FirearmBase.Fire));
+                global::CoopRedirect.Track(patch, fire);
+                patch.Patch(AccessTools.PropertyGetter(typeof(ItemRoundDef), nameof(ItemRoundDef.VelocityVariance)),
+                    postfix: new HarmonyMethod(typeof(GuestFire), nameof(PeekRoll)));
+                global::CoopRedirect.Inside(patch, fire, AccessTools.Method(typeof(FirearmBase), nameof(FirearmBase.IgnoreOwnColliders)),
+                    nameof(RedirectProjectile), typeof(GuestFire));
+END
+FILE Plugin/GuestFire.cs
+OLD
+        private static void Projectile(Ballistics.ProjectileBuild build,
+NEW
+        private static void PeekRoll()
+        {
+            var frame = global::CoopRedirect.In(typeof(FirearmBase), nameof(FirearmBase.Fire));
+            if (frame == null) return;
+            global::CoopRedirect.Bypass(() =>
+            {
+                var state = UnityEngine.Random.state;
+                frame.State["roll"] = UnityEngine.Random.value;
+                UnityEngine.Random.state = state;
+            });
+        }
+        private static bool RedirectProjectile(Ballistics.ProjectileBuild __0, Transform __1, Vector3 __2)
+        {
+            var frame = global::CoopRedirect.In(typeof(FirearmBase), nameof(FirearmBase.Fire));
+            var gun = (frame?.Instance as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<FirearmBase>();
+            if (!gun || frame.Args.Length < 2) return true;
+            var volley = frame.State.TryGetValue("volley", out var v) ? (Volley)v : default;
+            float roll = frame.State.TryGetValue("roll", out var r) ? (float)r : 0f;
+            var barrel = (frame.Args[1] as Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase)?.TryCast<Barrel>();
+            global::CoopRedirect.Bypass(() => Projectile(__0, __1, __2, gun, barrel, roll, ref volley));
+            frame.State["volley"] = volley;
+            return false;
+        }
+
+        private static void Projectile(Ballistics.ProjectileBuild build,
+END
+
+GuestQuadDamage: while a hit from a guest with Quad Damage is scored, the player's entity is the guest's (so the native
+"is this the player's shot" check passes) and the player's Quad Damage check answers yes. Other hits are untouched.
+FILE Plugin/GuestQuadDamage.cs
+OLD
+                var hook = new HarmonyMethod(typeof(GuestQuadDamage),nameof(Route));
+                patch.Patch(AccessTools.Method(typeof(DamageCalculator),"CalculateBallisticDamage",new[]{typeof(HitSummary)}),transpiler:hook);
+                patch.Patch(AccessTools.Method(typeof(DamageCalculator),"CalculateBallisticDamageWithShell"),transpiler:hook);
+                patch.Patch(AccessTools.Method(typeof(DamageCalculator),"CalculateBallisticSosigDamage"),transpiler:hook);
+                patch.Patch(AccessTools.Method(typeof(SosigLink),"TakeHitDamage"),transpiler:hook);
+NEW
+                var swap = new HarmonyMethod(typeof(GuestQuadDamage),nameof(SwapShooter));
+                var restore = new HarmonyMethod(typeof(GuestQuadDamage),nameof(RestoreShooter));
+                patch.Patch(AccessTools.Method(typeof(DamageCalculator),"CalculateBallisticDamage",new[]{typeof(HitSummary)}),prefix:swap,finalizer:restore);
+                patch.Patch(AccessTools.Method(typeof(DamageCalculator),"CalculateBallisticDamageWithShell"),prefix:swap,finalizer:restore);
+                patch.Patch(AccessTools.Method(typeof(DamageCalculator),"CalculateBallisticSosigDamage"),prefix:swap,finalizer:restore);
+                patch.Patch(AccessTools.Method(typeof(SosigLink),"TakeHitDamage"),prefix:swap,finalizer:restore);
+                patch.Patch(AccessTools.Method(typeof(StatusEffectCollection),nameof(StatusEffectCollection.HasEffect)),
+                    postfix:new HarmonyMethod(typeof(GuestQuadDamage),nameof(Boosted)));
+END
+FILE Plugin/GuestQuadDamage.cs
+OLD
+        private static bool Shooter(Entity source, Entity host, out bool boosted)
+NEW
+        [ThreadStatic] private static int boosting;
+        private static void SwapShooter(HitSummary __0, out (bool Swapped, Entity Was) __state)
+        {
+            __state = default;
+            var player = Singleton<Player>.I;
+            if (!player) return;
+            var source = __0.Hits.Length > 0 ? __0.Source.Source.entity : Entity.Null;
+            var host = player._AIEntity_k__BackingField;
+            if (source == Entity.Null || source == host || !Shooter(source, host, out bool boosted) || !boosted) return;
+            __state = (true, host);
+            player._AIEntity_k__BackingField = source;
+            boosting++;
+        }
+        private static Exception RestoreShooter(Exception __exception, (bool Swapped, Entity Was) __state)
+        {
+            if (__state.Swapped)
+            {
+                boosting--;
+                var player = Singleton<Player>.I;
+                if (player) player._AIEntity_k__BackingField = __state.Was;
+            }
+            return __exception;
+        }
+        private static void Boosted(StatusEffectDef __0, ref bool __result)
+        {
+            if (boosting > 0 && !__result && __0 && __0 == CommonStatusEffects.QuadDamage) __result = true;
+        }
+
+        private static bool Shooter(Entity source, Entity host, out bool boosted)
+END
+
+Hook parameters the IL2CPP wrappers give as IL2CPP types (Harmony refuses a patch whose parameter type doesn't match).
+FILE Plugin/CampaignTravel.cs
+OLD
+        private static bool AllowInventory(ref IEnumerable<CompoundObjectState> __0)
+NEW
+        private static bool AllowInventory(ref global::Il2CppSystem.Collections.Generic.IEnumerable<CompoundObjectState> __0)
+END
+FILE Plugin/CampaignTravel.cs
+OLD
+                !ReferenceEquals(__0, Facility.Run?.GetCurrentLevel()?.results?.extractedLoot)) return true;
+NEW
+                !(Facility.Run?.GetCurrentLevel()?.results?.extractedLoot is { } loot && global::CoopIl2Cpp.SameObject(__0, loot))) return true;
+END
+FILE Plugin/CampaignTravel.cs
+OLD
+            var own = GuestTube.Own(__0);
+            __0 = own;
+NEW
+            var own = GuestTube.Own(global::CoopIl2Cpp.Managed(__0));
+            __0 = global::CoopIl2Cpp.ToIl2CppList(own).Cast<global::Il2CppSystem.Collections.Generic.IEnumerable<CompoundObjectState>>();
+END
+FILE Plugin/GuestTube.cs
+OLD
+List<Storable> __0,
+NEW
+global::Il2CppSystem.Collections.Generic.List<Storable> __0,
+END
+FILE Plugin/GuestTube.cs
+OLD
+            foreach (var item in __0)
+NEW
+            foreach (var item in global::CoopIl2Cpp.Managed(__0))
+END
+FILE Plugin/PresencePlugin.Blueprints.cs
+OLD
+        private static void AfterUpload(HashSet<ItemDef> __1)
+NEW
+        private static void AfterUpload(global::Il2CppSystem.Collections.Generic.HashSet<ItemDef> __1)
+END
+FILE Plugin/PresencePlugin.Blueprints.cs
+OLD
+            walker.SendBlueprints(__1, "Uploaded");
+NEW
+            walker.SendBlueprints(global::CoopIl2Cpp.Managed(__1).ToList(), "Uploaded");
+END
+FILE Plugin/FriendVendo.cs
+OLD
+        private static bool Spawns(ItemSpawner __instance, ItemDef item, Action<GameObject> configureItem, ref Awaitable __result)
+NEW
+        private static bool Spawns(ItemSpawner __instance, ItemDef item, global::Il2CppSystem.Action<GameObject> configureItem, ref Awaitable __result)
+END
+FILE Plugin/FriendVendo.cs
+OLD
+            __result = it.Buy(__instance, item, configureItem);
+NEW
+            __result = it.Buy(__instance, item, configureItem == null ? null : new Action<GameObject>(made => configureItem.Invoke(made)));
+END
+FILE Plugin/LightPoints.cs
+OLD
+        private static bool Replace(object __instance, object __0, CancellationToken __1, ref Awaitable __result)
+NEW
+        private static bool Replace(object __instance, object __0, global::Il2CppSystem.Threading.CancellationToken __1, ref Awaitable __result)
+END
+FILE Plugin/LightPoints.cs
+OLD
+            var given = (Array)__0;
+NEW
+            var given = __0 is System.Collections.IEnumerable each ? System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Cast<object>(each)) : new object[0];
+END
+FILE Plugin/LightPoints.cs
+OLD
+Array given, CancellationToken cancel)
+NEW
+Array given, global::Il2CppSystem.Threading.CancellationToken cancel)
+END
+FILE Plugin/LightPoints.cs
+OLD
+                cancel.ThrowIfCancellationRequested();
+NEW
+                if (cancel.IsCancellationRequested) throw new OperationCanceledException();
+END
+FILE Plugin/HubShopRuntime.cs
+OLD
+        private static bool PermitScan(StoreCheckOut __instance,ref IEnumerator __result)
+NEW
+        private static bool PermitScan(StoreCheckOut __instance,ref global::Il2CppSystem.Collections.IEnumerator __result)
+END
+FILE Plugin/HubShopRuntime.cs
+OLD
+            __result = Skip();
+NEW
+            __result = BepInEx.Unity.IL2CPP.Utils.Collections.CollectionExtensions.WrapToIl2Cpp(Skip());
+END
+FILE Plugin/SharedStores.cs
+OLD
+        private static bool Scan(StoreCheckOut __instance, StoreBox __0, ref IEnumerator __result)
+NEW
+        private static bool Scan(StoreCheckOut __instance, StoreBox __0, ref global::Il2CppSystem.Collections.IEnumerator __result)
+END
+FILE Plugin/SharedStores.cs
+OLD
+            __result = active.Checkout(__instance,__0,active.session.LocalId);
+NEW
+            __result = BepInEx.Unity.IL2CPP.Utils.Collections.CollectionExtensions.WrapToIl2Cpp(active.Checkout(__instance,__0,active.session.LocalId));
+END
+
+GuideShirt: building the shirt item reflects into the content system's tables. On IL2CPP the game's fields are
+wrapper properties (GetFields finds none), its tables are IL2CPP dictionaries and its structs are native boxes
+(compat/CoopContent.cs).
+FILE Plugin/GuideShirt.cs
+OLD
+            var byName = (IDictionary)global::CoopFields.Field(typeof(ContentLoadManager), "ReferencableAssetsByExtRef").GetValue(null);
+NEW
+            var byName = ContentLoadManager.ReferencableAssetsByExtRef;
+END
+FILE Plugin/GuideShirt.cs
+OLD
+            var byType = (Dictionary<Type, List<ReferencableAsset>>)global::CoopFields.Field(typeof(ContentLoadManager), "ReferencableAssetsByType").GetValue(null);
+NEW
+            var byType = ContentLoadManager.ReferencableAssetsByType;
+END
+FILE Plugin/GuideShirt.cs
+OLD
+            byType[typeof(ItemDef)].Add(item);
+NEW
+            byType[global::Il2CppInterop.Runtime.Il2CppType.Of<ItemDef>()].Add(item);
+END
+FILE Plugin/GuideShirt.cs
+OLD
+            for (; type != null && type != typeof(ScriptableObject); type = type.BaseType)
+                foreach (var field in type.GetFields(All))
+                    if (!field.IsStatic && !field.Name.Contains("k__BackingField") && !except.Contains(field.Name)) field.SetValue(to, field.GetValue(from));
+NEW
+            global::CoopContent.CopyFields(from, to, type, typeof(ScriptableObject), except);
+END
+FILE Plugin/GuideShirt.cs
+OLD
+            object value = Activator.CreateInstance(info.FieldType);
+NEW
+            object value = global::CoopContent.New(info.FieldType);
+END
+FILE Plugin/GuideShirt.cs
+OLD
+            var table = (IDictionary)global::CoopFields.Field(typeof(ContentLoadManager), "AssetsByGuid").GetValue(null);
+            var type = AccessTools.Inner(typeof(ContentLoadManager), "AssetLoadData");
+            object data = Activator.CreateInstance(type, true);
+            global::CoopFields.Field(type, "AssetName").SetValue(data, key);
+            global::CoopFields.Field(type, "RefCount").SetValue(data, 1);
+            global::CoopFields.Field(type, "LoadedObject").SetValue(data, thing);
+            table[key] = data;
+            var reference = (InternalReference<GameObject>)FormatterServices.GetUninitializedObject(typeof(InternalReference<GameObject>));
+            global::CoopFields.Field(typeof(InternalReference), "_assetGuid").SetValue(reference, key);
+            global::CoopFields.Field(typeof(InternalReference), "_subAssetName").SetValue(reference, "");
+            global::CoopFields.Field(typeof(InternalReference), "_subAssetType").SetValue(reference, "");
+            return reference;
+NEW
+            var data = new ContentLoadManager.AssetLoadData { AssetName = key, RefCount = 1, LoadedObject = thing };
+            ContentLoadManager.AssetsByGuid[key] = data;
+            var reference = global::CoopContent.New<InternalReference<GameObject>>();
+            reference._assetGuid = key;
+            reference._subAssetName = "";
+            reference._subAssetType = "";
+            return reference;
+END
+FILE Plugin/MirrorClothes.cs
+OLD
+            if (!(Dressers.GetValue(mirror) is IEnumerable dressers) || !mirror.skeleton) return;
+NEW
+            if (!(global::CoopContent.Items(Dressers.GetValue(mirror)) is IEnumerable dressers) || !mirror.skeleton) return;
+END
+
+FriendIdentity: RSA and SHA-256 in managed code (compat/CoopRsa.cs): the Quest's .NET crypto goes to Android's native
+library, which our Mono host can't bind. Same algorithms, so codes and signatures match the PC's.
+FILE Core/FriendIdentity.cs
+OLD
+        private readonly RSACryptoServiceProvider key;
+NEW
+        private readonly global::CoopRsa key;
+END
+FILE Core/FriendIdentity.cs
+OLD
+        private FriendIdentity(RSACryptoServiceProvider key)
+NEW
+        private FriendIdentity(global::CoopRsa key)
+END
+FILE Core/FriendIdentity.cs
+OLD
+            var key = new RSACryptoServiceProvider(KeySize * 8) { PersistKeyInCsp = false };
+NEW
+            var key = new global::CoopRsa(KeySize * 8) { PersistKeyInCsp = false };
+END
+FILE Core/FriendIdentity.cs
+OLD
+            using var sha = SHA256.Create();
+NEW
+            using var sha = global::CoopSha256.Create();
+END
+FILE Core/FriendIdentity.cs
+OLD
+            using var rsa = new RSACryptoServiceProvider { PersistKeyInCsp = false };
+NEW
+            using var rsa = new global::CoopRsa { PersistKeyInCsp = false };
+END
+
+Other hashing, HMAC and random bytes in the mod: the managed versions in compat/CoopRsa.cs (Android crypto is unbound).
+FILE Core/CampaignAccount.Trade.cs
+OLD
+            using var hash = SHA256.Create();
+NEW
+            using var hash = global::CoopSha256.Create();
+END
+FILE Core/GuestTicket.cs
+OLD
+            // Detect accidental corruption. Only the live host can authorize a return.
+            using var hash = SHA256.Create();
+NEW
+            // Detect accidental corruption. Only the live host can authorize a return.
+            using var hash = global::CoopSha256.Create();
+END
+FILE Core/GuestTicket.cs
+OLD
+                using var hash = SHA256.Create();
+NEW
+                using var hash = global::CoopSha256.Create();
+END
+FILE Core/UploadJournal.cs
+OLD
+                using var digest = SHA256.Create();
+NEW
+                using var digest = global::CoopSha256.Create();
+END
+FILE Core/UploadJournal.cs
+OLD
+            payload.Position = 0;
+            using var digest = SHA256.Create();
+NEW
+            payload.Position = 0;
+            using var digest = global::CoopSha256.Create();
+END
+FILE Networking/PoseSession.Reconnect.cs
+OLD
+                    using var mac = new System.Security.Cryptography.HMACSHA256(key);
+NEW
+                    using var mac = new global::CoopHmacSha256(key);
+END
+FILE Networking/PoseSession.Reconnect.cs
+OLD
+                using var mac = new System.Security.Cryptography.HMACSHA256(routeKeys[LocalId]);
+NEW
+                using var mac = new global::CoopHmacSha256(routeKeys[LocalId]);
+END
+FILE Networking/PoseSession.Route.cs
+OLD
+            using var generator = RandomNumberGenerator.Create();
+NEW
+            using var generator = global::CoopRandom.Create();
+END
+FILE Networking/PoseSession.Route.cs
+OLD
+            using var mac = new HMACSHA256(key);
+NEW
+            using var mac = new global::CoopHmacSha256(key);
+END
+FILE Networking/PoseSession.RetainedPackets.cs
+OLD
+            using var mac = new HMACSHA256(routeKeys[owner]);
+NEW
+            using var mac = new global::CoopHmacSha256(routeKeys[owner]);
+END
+
+WristTab: the wrist menu's page list is the game's own (IL2CPP) list; the tab is added to and removed from it in place.
+FILE Plugin/WristTab.cs
+OLD
+            var pages = Field<List<WristMenuPage>>(handler, "_pages");
+            var scene = pages.OfType<WristMenuScenePage>().First();
+NEW
+            var pages = Field<global::Il2CppSystem.Collections.Generic.List<WristMenuPage>>(handler, "_pages");
+            var scene = global::CoopIl2Cpp.Managed(pages).OfType<WristMenuScenePage>().First();
+END
+FILE Plugin/WristTab.cs
+OLD
+                if (page) Field<List<WristMenuPage>>(handler, "_pages").Remove(page);
+NEW
+                if (page) Field<global::Il2CppSystem.Collections.Generic.List<WristMenuPage>>(handler, "_pages").Remove(page);
+END
+
+FieldVendos: the rewards list is the game's (IL2CPP) list.
+FILE Plugin/FieldVendos.cs
+OLD
+                var personal = new HashSet<ItemDef>(rewards ?? Enumerable.Empty<ItemDef>());
+NEW
+                var personal = new HashSet<ItemDef>(rewards != null ? global::CoopIl2Cpp.Managed(rewards) : Enumerable.Empty<ItemDef>());
+END
+
+ScreenPointer: RaycastAll fills the list it's given; on the Quest that's an IL2CPP list, read back afterwards.
+FILE Plugin/ScreenPointer.cs
+OLD
+            events.RaycastAll(data, hits);
+NEW
+            var found = new global::Il2CppSystem.Collections.Generic.List<RaycastResult>();
+            events.RaycastAll(data, found);
+            hits.AddRange(global::CoopIl2Cpp.Managed(found));
+END
+
+ScreenPointer.TrialClick (a simulated press, tests only): ExecuteEvents.Execute<T> called from .NET throws inside IL2CPP
+(a generic instance made outside the game's code); the click goes to each handler through its IL2CPP interface instead.
+FILE Plugin/ScreenPointer.cs
+OLD
+            return ExecuteEvents.Execute(target, data, ExecuteEvents.pointerClickHandler);
+NEW
+            bool handled = false;
+            foreach (var component in target.GetComponents<Component>())
+                if (component.TryCast<IPointerClickHandler>() is { } handler) { handler.OnPointerClick(data); handled = true; }
+            return handled;
+END
+
+OrderDeliveries: FindOfferedItem has by-ref IL2CPP object parameters, which Il2CppInterop's Harmony support makes Mono
+abort on. The redirect is a native hook instead (compat/CoopNative.cs), with the same check and the same bypass.
+FILE Plugin/OrderDeliveries.cs
+OLD
+                hooks.Patch(AccessTools.Method(typeof(Take),"FindOfferedItem"),prefix:new HarmonyMethod(typeof(OrderDeliveries),nameof(RedirectFind)));
+NEW
+                findHook = global::CoopNative.Hook(AccessTools.Method(typeof(Take),"FindOfferedItem"), nativeFind, out originalFind);
+END
+FILE Plugin/OrderDeliveries.cs
+OLD
+        private static bool RedirectFind(Take __instance, ref GameObject __0, ref ItemDef __1, ref bool __result)
+        {
+            if (TickOf(__instance) == null) return true;
+            GameObject obj = null; ItemDef item = null;
+            __result = global::CoopRedirect.Bypass(() => Find(__instance, out obj, out item));
+            __0 = obj; __1 = item;
+            return false;
+        }
+NEW
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.Cdecl)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.U1)]
+        // (no pointer types: Mono here aborts on dynamic methods with them)
+        private delegate bool NativeFind(IntPtr self, IntPtr obj, IntPtr item, IntPtr method);
+        private static readonly NativeFind nativeFind = RedirectFind;
+        private static NativeFind originalFind;
+        private BepInEx.Unity.IL2CPP.Hook.INativeDetour findHook;
+        private static bool RedirectFind(IntPtr self, IntPtr outObj, IntPtr outItem, IntPtr method)
+        {
+            try
+            {
+                var npc = self == IntPtr.Zero ? null : new Take(self);
+                if (npc == null || TickOf(npc) == null) return originalFind(self, outObj, outItem, method);
+                GameObject obj = null; ItemDef item = null;
+                bool found = global::CoopRedirect.Bypass(() => Find(npc, out obj, out item));
+                System.Runtime.InteropServices.Marshal.WriteIntPtr(outObj, obj == null ? IntPtr.Zero : obj.Pointer);
+                System.Runtime.InteropServices.Marshal.WriteIntPtr(outItem, item == null ? IntPtr.Zero : item.Pointer);
+                return found;
+            }
+            catch (Exception e)
+            {
+                Debug.LogError(e);
+                return originalFind(self, outObj, outItem, method);
+            }
+        }
+END
+FILE Plugin/OrderDeliveries.cs
+OLD
+            if (current == this) current = null;
+            hooks.UnpatchSelf();
+NEW
+            if (current == this) current = null;
+            findHook?.Dispose();
+            findHook = null;
+            hooks.UnpatchSelf();
+END
+
+ScreenPointer.Key: on the Quest the game's event system calls these through the IL2CPP interface, and an exception
+comes back to the game as a bare NullReferenceException on every pointer move. Null-safe, with the .NET stack logged once.
+FILE Plugin/ScreenPointer.cs
+OLD
+            private readonly HashSet<int> over = new HashSet<int>(); // Both hands can point at it.
+NEW
+            private HashSet<int> over = new HashSet<int>(); // Both hands can point at it.
+            [global::Il2CppInterop.Runtime.Attributes.HideFromIl2Cpp] private HashSet<int> Over => over ??= new HashSet<int>();
+END
+
+FILE Plugin/ScreenPointer.cs
+OLD
+            public void OnPointerEnter(PointerEventData eventData) { over.Add(eventData.pointerId); Owner.pointed.Add(this); all.Add(this); }
+            public void OnPointerExit(PointerEventData eventData) { over.Remove(eventData.pointerId); if (over.Count == 0) Leave(); }
+            public void OnPointerClick(PointerEventData eventData) { Owner.clicked = Index; Owner.frame = Time.frameCount; }
+            private void OnDisable() { over.Clear(); Leave(); }
+NEW
+            public void OnPointerEnter(PointerEventData eventData) { try { Over.Add(eventData?.pointerId ?? 0); Owner?.pointed.Add(this); all.Add(this); } catch (System.Exception e) { global::CoopIl2Cpp.LogOnce("ScreenPointer.Key.OnPointerEnter", e); } }
+            public void OnPointerExit(PointerEventData eventData) { try { Over.Remove(eventData?.pointerId ?? 0); if (Over.Count == 0) Leave(); } catch (System.Exception e) { global::CoopIl2Cpp.LogOnce("ScreenPointer.Key.OnPointerExit", e); } }
+            public void OnPointerClick(PointerEventData eventData) { try { if (Owner == null) return; Owner.clicked = Index; Owner.frame = Time.frameCount; } catch (System.Exception e) { global::CoopIl2Cpp.LogOnce("ScreenPointer.Key.OnPointerClick", e); } }
+            private void OnDisable() { Over.Clear(); Leave(); }
+END
+
+ScreenPointer.Add: the buttons get their pointer events from the game's EventTrigger, not through IL2CPP interfaces on
+the injected Key (which fail on the Quest; compat/CoopInterfaces.cs leaves them off).
+FILE Plugin/ScreenPointer.cs
+OLD
+            var key = button.gameObject.AddComponent<Key>();
+            key.Owner = this;
+            key.Index = index;
+NEW
+            var key = button.gameObject.AddComponent<Key>();
+            key.Owner = this;
+            key.Index = index;
+            // The game's own EventTrigger takes the pointer events and hands them to the key (compat/CoopInterfaces.cs).
+            var events = button.gameObject.AddComponent<EventTrigger>();
+            void On(EventTriggerType type, System.Action<PointerEventData> act)
+            {
+                var entry = new EventTrigger.Entry();
+                entry.eventID = type;
+                entry.callback.AddListener(global::CoopDelegates.Of<global::UnityEngine.Events.UnityAction<BaseEventData>>((global::System.Action<BaseEventData>)(data =>
+                {
+                    if (!reported) { reported = true; Debug.Log("[ScreenPointer] Co-op screen buttons get pointer events."); }
+                    act(data?.TryCast<PointerEventData>());
+                })));
+                events.triggers.Add(entry);
+            }
+            On(EventTriggerType.PointerEnter, key.OnPointerEnter);
+            On(EventTriggerType.PointerExit, key.OnPointerExit);
+            On(EventTriggerType.PointerClick, key.OnPointerClick);
+END
+
+FILE Plugin/ScreenPointer.cs
+OLD
+        private static readonly HashSet<Key> all
+NEW
+        private static bool reported;
+        private static readonly HashSet<Key> all
+END
+
+SharedItems.Mirror: TimeManager's slowdowns are an IL2CPP List, not a .NET IList (InvalidCastException on leaving a
+session, which stopped every join). Its own members by reflection; a failure is logged once and never stops a session.
+FILE Plugin/SharedItems.Slowmo.cs
+OLD
+            var list = (IList)activeSlows.GetValue(manager);
+            for (int i = list.Count - 1; i >= 0; i--)
+                if ((int)slowKey.GetValue(list[i]) == key.GetHashCode()) list.RemoveAt(i);
+NEW
+            // The game's list is an IL2CPP one: no .NET IList. Its own Count / Item / RemoveAt, by reflection.
+            try
+            {
+                var list = activeSlows.GetValue(manager);
+                if (list != null)
+                {
+                    var type = list.GetType();
+                    var item = type.GetProperty("Item");
+                    var remove = type.GetMethod("RemoveAt");
+                    for (int i = (int)type.GetProperty("Count").GetValue(list) - 1; i >= 0; i--)
+                        if (System.Convert.ToInt32(slowKey.GetValue(item.GetValue(list, new object[] { i }))) == key.GetHashCode()) remove.Invoke(list, new object[] { i });
+                }
+            }
+            catch (System.Exception e) { global::CoopIl2Cpp.LogOnce("SharedItems.Mirror", e); }
+END

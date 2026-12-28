@@ -1,0 +1,10 @@
+Extras on the Quest. The other mods it carries (Facility Shuffle, Sprint Bob, ...) are PC BepInEx 5 plugins built
+against RETUBED's .NET game, packed into the PC release; the Quest build has none, so each one logs that it did
+not start (Extras' own catch). BepInEx 6's PluginInfo.Instance is an object: as a BaseUnityPlugin here.
+
+FILE Plugin/Extras.cs
+OLD
+                own.Instance.Config.Save();
+NEW
+                (own.Instance as BaseUnityPlugin)?.Config.Save();
+END

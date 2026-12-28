@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Epic's C# SDK (epic_private/eos-*/SDK/Source, never committed) built for Android, for the co-op port's internet rooms. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>EOSSDK.Bindings</AssemblyName>
+    <RootNamespace>Epic.OnlineServices</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);__ANDROID__</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS0618;CS0649;CS0169;CS0414;CS1591;CS8981</NoWarn>
+    <Deterministic>true</Deterministic>
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/build/</PathMap>
+    <EosSource>$([System.IO.Directory]::GetDirectories('$(MSBuildThisFileDirectory)../../epic_private', 'eos-1*')[0])/SDK/Source/</EosSource>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(EosSource)**/*.cs" />
+  </ItemGroup>
+</Project>

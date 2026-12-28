@@ -1,0 +1,8 @@
+bin/
+obj/
+*.user
+# never committed: Epic's SDK and keys, game files, generated wrappers, build output
+epic_private/
+work/
+interop/
+*.zip

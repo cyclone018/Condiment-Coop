@@ -1,0 +1,54 @@
+EpicNet on the Quest (only built with COOP_EPIC, i.e. when epic_private has the keys and the SDK): Epic's Android SDK
+is loaded by compat/CoopEpic.cs instead of LoadLibrary on Windows, and starts with Android's options (its own folders
+for Epic's files) and the generic platform options instead of WindowsOptions. The rest of EpicNet is upstream's.
+FILE Plugin/EpicNet.cs
+OLD
+            var library = Path.Combine(Path.GetDirectoryName(typeof(EpicNet).Assembly.Location), "EOSSDK-Win64-Shipping.dll");
+            if (LoadLibrary(library) == IntPtr.Zero) throw new DllNotFoundException("EOSSDK-Win64-Shipping.dll");
+            var start = new InitializeOptions { ProductName = "LionMan Coop", ProductVersion = "1" };
+NEW
+            global::CoopEpic.Start(Path.GetDirectoryName(typeof(EpicNet).Assembly.Location));
+            Directory.CreateDirectory(global::CoopEpic.Cache);
+            var start = new AndroidInitializeOptions
+            {
+                ProductName = "LionMan Coop", ProductVersion = "1",
+                SystemInitializeOptions = new AndroidInitializeOptionsSystemInitializeOptions
+                {
+                    OptionalInternalDirectory = global::CoopEpic.Directory, OptionalExternalDirectory = global::CoopEpic.Directory
+                }
+            };
+END
+FILE Plugin/EpicNet.cs
+OLD
+            var options = new WindowsOptions
+            {
+NEW
+            var options = new Options
+            {
+                CacheDirectory = global::CoopEpic.Cache,
+END
+FILE Plugin/EpicNet.cs
+OLD
+                var device = new CreateDeviceIdOptions { DeviceModel = "PC" };
+NEW
+                var device = new CreateDeviceIdOptions { DeviceModel = "Quest" };
+END
+
+Cross-play over Epic: a room with another build tells us its fingerprint, as a LAN host's refusal does, so
+"Match the host" (compat/CoopCrossPlay.cs) can use it on the next try.
+FILE Plugin/EpicNet.cs
+OLD
+                if (!room.Compatible) { Entry = Step.Failed; Fail(RoomBrowser.Differs(build, room.Theirs, true), null); return; }
+NEW
+                if (!room.Compatible) { global::CoopCrossPlay.Learn(room.Theirs, build); Entry = Step.Failed; Fail(RoomBrowser.Differs(build, room.Theirs, true), null); return; }
+END
+
+Epic only when the player asks for the internet (the Network page's Internet, or online raids). Upstream's
+"Automatic" tries Epic first at the station; on the Quest it goes straight to LAN, so nobody signs in to Epic
+without choosing to.
+FILE Plugin/PresencePlugin.Internet.cs
+OLD
+            (networkChoice.Value == Networks.Automatic || networkChoice.Value == Networks.Internet);
+NEW
+            networkChoice.Value == Networks.Internet;
+END

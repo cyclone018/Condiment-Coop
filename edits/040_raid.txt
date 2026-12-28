@@ -1,0 +1,46 @@
+RaidMap on the Quest.
+- The game calls CreateLevelLayout with its own IProgress (an IL2CPP interface), and Weave passes it on to the
+  game again, so Weave takes the game's type too.
+- Mods keeps .NET arrays; the game's layoutMods is an IL2CPP array, copied.
+
+FILE Plugin/RaidMap.cs
+OLD
+        private Awaitable Weave(LevelProfile level, int seed, bool debugStep, IProgress<float> progress)
+NEW
+        private Awaitable Weave(LevelProfile level, int seed, bool debugStep, global::Il2CppSystem.IProgress<float> progress)
+END
+
+FILE Plugin/RaidMap.cs
+OLD
+            Mods = sections.Select(s => s.level).Distinct().Select(l => (l, l.layoutMods ?? Array.Empty<LevelLayoutModifier>())).ToArray();
+NEW
+            Mods = sections.Select(s => s.level).Distinct().Select(l => (l, l.layoutMods != null ? System.Linq.Enumerable.ToArray(l.layoutMods) : Array.Empty<LevelLayoutModifier>())).ToArray();
+END
+
+FacilityWorld.Turrets: a ref into the turret's sound field. A wrapper property has no address, so the sound is
+read once and written back where the PC code assigned through the ref. (Edits see the Fields pass's output.)
+
+FILE Plugin/FacilityWorld.Turrets.cs
+OLD
+            ref var sound = ref turning(__instance);
+NEW
+            var sound = (turning).Get(__instance);
+END
+
+FILE Plugin/FacilityWorld.Turrets.cs
+OLD
+            if (moving && sound == null) sound = Singleton<global::Il2Cpp.Audio>.I.PlaySound((turnSound).Get(__instance),__instance.transform);
+NEW
+            if (moving && sound == null) (turning).Set(__instance, sound = Singleton<global::Il2Cpp.Audio>.I.PlaySound((turnSound).Get(__instance),__instance.transform));
+END
+
+FILE Plugin/FacilityWorld.Turrets.cs
+OLD
+                sound = null;
+            }
+            return false;
+NEW
+                (turning).Set(__instance, sound = null);
+            }
+            return false;
+END

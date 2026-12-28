@@ -1,0 +1,45 @@
+Unity APIs the Quest build doesn't have.
+
+Application.backgroundLoadingPriority (RaidMode.Hurry: load faster while the screen is black). Not in the Quest's
+Unity build: loading keeps its normal pace.
+FILE Plugin/RaidMode.cs
+OLD
+        private static ThreadPriority? usualLoading;
+        internal static void Hurry(bool on)
+        {
+            if (on) { usualLoading ??= Application.backgroundLoadingPriority; Application.backgroundLoadingPriority = ThreadPriority.High; }
+            else if (usualLoading.HasValue) { Application.backgroundLoadingPriority = usualLoading.Value; usualLoading = null; }
+        }
+NEW
+        internal static void Hurry(bool on) { } // Quest: no Application.backgroundLoadingPriority
+END
+
+StashPanel's preview capture: the game's Unity keeps only GetTemporary(RenderTextureDescriptor), and Camera has
+
+
+FILE Plugin/StashPanel.cs
+OLD
+            var texture = RenderTexture.GetTemporary(640 * sharp, 540 * sharp, 24);
+NEW
+            var texture = RenderTexture.GetTemporary(new RenderTextureDescriptor(640 * sharp, 540 * sharp, RenderTextureFormat.Default, 24));
+END
+
+
+BlastDisplay's stand-in blast: the game's Unity has no startSize property on EmitParams (an initializer, which the
+member table can't reach) and no size-over-lifetime curve, so the sparks keep their size instead of shrinking.
+
+FILE Plugin/BlastDisplay.cs
+OLD
+            var size = sparks.sizeOverLifetime;
+            size.enabled = true;
+            size.size = new ParticleSystem.MinMaxCurve(1,AnimationCurve.EaseInOut(0,1,1,0));
+NEW
+END
+
+FILE Plugin/BlastDisplay.cs
+OLD
+            var particle = new ParticleSystem.EmitParams { startLifetime = .12f, startSize = .65f, velocity = Vector3.zero };
+NEW
+            var particle = new ParticleSystem.EmitParams { startLifetime = .12f, velocity = Vector3.zero };
+            global::CoopUnity.StartSize(ref particle, .65f);
+END

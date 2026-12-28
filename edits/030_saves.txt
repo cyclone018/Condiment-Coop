@@ -1,0 +1,28 @@
+Saves on the Quest: the work-order checkpoint. The game's SaveToFile / LoadFromFile only handle the game's part of
+CampaignOrders.Checkpoint there, so compat/CoopCheckpoint.cs adds the mod's properties to the same file after
+each save and reads them back after each load.
+
+FILE Plugin/CampaignOrders.cs
+OLD
+            try { saved.LoadFromFile(); }
+NEW
+            try { saved.LoadFromFile(); global::CoopCheckpoint.Detach(saved.FilePath, (Checkpoint)saved); }
+END
+
+FILE Plugin/CampaignOrders.cs
+OLD
+            pending.SaveToFile();
+NEW
+            pending.SaveToFile();
+            global::CoopCheckpoint.Attach(pending.FilePath, snapshot);
+END
+
+FILE Plugin/CampaignOrders.cs
+OLD
+            save.SaveToFile();
+            File.Move(primary, primary + ".bak");
+NEW
+            save.SaveToFile();
+            global::CoopCheckpoint.Attach(save.FilePath, sample);
+            File.Move(primary, primary + ".bak");
+END

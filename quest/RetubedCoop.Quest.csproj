@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- RETUBED-Coop for the Quest: the converter's output (work/coop_quest/src) + the compat layer (coop_port/compat). -->
+  <PropertyGroup>
+    <!-- no local paths in the DLL or PDB (they show the builder's home folder) -->
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/build/</PathMap>
+    <Deterministic>true</Deterministic>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>RetubedCoop</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS0162;CS0168;CS0169;CS0219;CS0414;CS0618;CS0649;CS0067;CS8632;CS1998;CS0108</NoWarn>
+    <Root>$(MSBuildThisFileDirectory)../../</Root>
+    <Core>$(Root)tools/dl/bepinex/BepInEx/core/</Core>
+    <Interop>$(Root)work/interop/</Interop>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Root)work/coop_quest/src/**/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../compat/**/*.cs" />
+  </ItemGroup>
+  <!-- upstream's assets (exported from its repo into work/coop_assets), named as its build names them -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(Root)work/coop_assets/*.png;$(Root)work/coop_assets/*.wav;$(Root)work/coop_assets/*.txt"
+                      LogicalName="guide/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="$(Core)BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(Core)BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(Core)0Harmony.dll" Private="false" />
+    <Reference Include="$(Core)Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(Core)Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(Core)MonoMod.RuntimeDetour.dll" Private="false" />
+    <Reference Include="$(Core)MonoMod.Utils.dll" Private="false" />
+    <Reference Include="$(Core)Mono.Cecil.dll" Private="false" />
+    <Reference Include="$(Core)SemanticVersioning.dll" Private="false" />
+    <Reference Include="$(Interop)*.dll" Private="false" />
+    <Reference Include="$(Root)tools/dl/nuget/newtonsoft.json/lib/netstandard2.0/Newtonsoft.Json.dll" />
+    <Reference Include="$(Root)tools/dl/nuget/concentus/lib/netstandard1.0/Concentus.dll" />
+  </ItemGroup>
+  <!-- Internet rooms (Epic): only when epic_private has this project's keys (never committed). The keys go into the
+       plugin as upstream's do (a Peer2Peer client's keys are meant to be in the client). -->
+  <PropertyGroup Condition="Exists('$(Root)epic_private/epic-keys.txt') And Exists('$(Root)work/eos_cs/EOSSDK.Bindings.dll')">
+    <DefineConstants>$(DefineConstants);COOP_EPIC</DefineConstants>
+    <CoopEpic>true</CoopEpic>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CoopEpic)' == 'true'">
+    <Reference Include="$(Root)work/eos_cs/EOSSDK.Bindings.dll" />
+    <EmbeddedResource Include="$(Root)epic_private/epic-keys.txt" LogicalName="epic/keys" />
+  </ItemGroup>
+</Project>
