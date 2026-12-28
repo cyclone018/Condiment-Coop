@@ -17,7 +17,7 @@ Every build is also attached to this repository's [releases](https://github.com/
 | Over | With | How |
 | --- | --- | --- |
 | LAN | RETUBED-Coop on a PC | Turn on cross-play in the co-op settings, try the code once, join again |
-| Internet (Epic) | Quest players, and PCs on the [cross-play fork](https://github.com/cyclone018/RETUBED-Coop) | Network → Internet |
+| Internet (Epic) | Quest players, and PCs on the [cross-play fork](https://github.com/cyclone018/RETUBED-Coop-Cross) | Network → Internet |
 | Tailscale | Anyone on your tailnet | Put the host's Tailscale IP in "LAN host address" |
 
 Internet rooms run on this project's own Epic product, not the original mod's, so they're separate from rooms
@@ -25,8 +25,10 @@ opened with the original mod. Epic only starts when a player chooses the interne
 
 ## How it works
 
-Upstream ships often, so this isn't a hand port. It's a **converter** that turns upstream's unmodified source
-(BepInEx 5, Mono) into a build for the Quest (BepInEx 6, IL2CPP) on every release:
+This isn't a hand port. It's a **converter** that turns the PC mod's source (BepInEx 5, Mono) into a build for the
+Quest (BepInEx 6, IL2CPP). It converts **our PC fork, [RETUBED-Coop-Cross](https://github.com/cyclone018/RETUBED-Coop-Cross)**,
+not the original: the fork takes LionManOfGod's releases when we choose to, and the Quest port follows the fork, so the
+PC and Quest builds of a version always match.
 
 - `convert/`: a Roslyn converter. Each pass rewrites one kind of thing the Quest build can't run as written
   (field access, IL2CPP collections, Unity math, saves, coroutines...). See the comment at the top of each pass.
@@ -51,12 +53,14 @@ workspace/
   tools/dl/r8-*/          R8 (Epic's Java part)
   tools/dl/platform34/    android.jar (API 34)
   work/interop/           the game's IL2CPP wrappers (from your own copy of the game)
-  work/coop_upstream/     upstream's source, at the release to convert
+  work/coop_upstream/     a checkout of RETUBED-Coop-Cross (the fork), at the commit to convert
   work/coop_assets/       upstream's assets
   epic_private/           Epic SDK zips unpacked (eos-1.*, eos-android) and epic-keys.txt
 ```
 
 - `./coop_port/convert.sh` converts and builds `work/coop_quest/bin/RetubedCoop.dll`.
+- `coop_port/scripts/build_pc_fork.sh` builds the PC fork on Linux (needs RETUBED's Managed and BepInEx core DLLs in
+  `work/retubed_ref/`), and `coop_port/scripts/release_pc_fork.sh <version> <notes.md>` releases it on the fork.
 - `coop_port/scripts/publish.sh <version> <notes.md>` builds, packages and publishes a version in one go:
   it updates the mod in [Condiment-Mods](https://github.com/cyclone018/Condiment-Mods) and makes a release here.
   The notes must list the changes since the previous release.

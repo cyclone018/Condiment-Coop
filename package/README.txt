@@ -17,7 +17,7 @@ where the two games differ, expect desyncs. If a LAN join finds nothing, put the
 "LAN host address" in that file.
 
 Internet rooms (Epic Online Services): the Quest port uses its own Epic product, shared with the PC fork
-https://github.com/cyclone018/RETUBED-Coop, not the original mod's. Epic only starts when you choose
+https://github.com/cyclone018/RETUBED-Coop-Cross, not the original mod's. Epic only starts when you choose
 Network > Internet (or online raids); LAN stays the default. Rooms on the original mod's Epic product
 can't be seen from the Quest; use LAN or Tailscale for those.
 
