@@ -9,7 +9,7 @@
 set -euo pipefail
 VERSION=${1:?version, e.g. 0.46.0-quest-POC.7}
 NOTES=$(realpath "${2:?release notes file (changes since the last release)}")
-REPO=${PORT_REPO:-cyclone018/RETUBED-Coop-Quest}
+REPO=${PORT_REPO:-cyclone018/Condiment-Coop}
 MODS=${CONDIMENT_MODS:-$HOME/Desktop/Condiment-Mods}
 IDENT=(-c user.name=cyclone018 -c user.email=71578464+cyclone018@users.noreply.github.com)
 PUSH=(-c 'credential.helper=!gh auth git-credential')

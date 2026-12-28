@@ -3,7 +3,7 @@ RETUBED Co-op, ported to Condiment Standalone (H3VR2 on Quest)
 The co-op mod "Multiplayer by LionManOfGod" (https://github.com/LionManOfGod/RETUBED-Coop, MIT, see LICENSE.txt),
 converted to run on the Quest's IL2CPP build of H3VR2 under Condiment Standalone's BepInEx 6.
 This is an unofficial port: LionManOfGod does not make or support it. Report problems with the port at
-https://github.com/cyclone018/RETUBED-Coop-Quest/issues, not upstream.
+https://github.com/cyclone018/Condiment-Coop/issues, not upstream.
 
 It uses the network: it sends your position, gear, game events and microphone voice to the other players.
 Only play with people you trust: the host decides what guests earn.
@@ -21,4 +21,4 @@ https://github.com/cyclone018/RETUBED-Coop-Cross, not the original mod's. Epic o
 Network > Internet (or online raids); LAN stays the default. Rooms on the original mod's Epic product
 can't be seen from the Quest; use LAN or Tailscale for those.
 
-Source and builds: https://github.com/cyclone018/RETUBED-Coop-Quest
+Source and builds: https://github.com/cyclone018/Condiment-Coop

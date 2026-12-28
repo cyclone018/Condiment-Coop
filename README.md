@@ -10,7 +10,7 @@ The co-op mod [Multiplayer by LionManOfGod (RETUBED-Coop)](https://github.com/Li
 1. Patch the game with [Condiment Standalone](https://github.com/cyclone018/Condiment-Standalone) (0.1.1 or newer).
 2. In its **Mods** tab, install **RETUBED Co-op (Quest port)**. Updates show up there too.
 
-Every build is also attached to this repository's [releases](https://github.com/cyclone018/RETUBED-Coop-Quest/releases).
+Every build is also attached to this repository's [releases](https://github.com/cyclone018/Condiment-Coop/releases).
 
 ## Playing with PC players
 
