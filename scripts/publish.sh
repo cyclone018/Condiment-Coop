@@ -53,7 +53,7 @@ echo "package: $ZIP ($(du -h "$ZIP" | cut -f1)), internet rooms: $EPIC"
 
 # 3. Condiment-Mods
 cd "$MODS"
-git pull -q --ff-only "${PUSH[@]}"
+git "${PUSH[@]}" pull -q --ff-only
 cp "$ZIP" mods/retubed-coop/RetubedCoop.zip
 python3 - "$VERSION" <<'PY'
 import json, sys
