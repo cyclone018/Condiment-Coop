@@ -4,6 +4,9 @@
     <!-- no local paths in the DLL or PDB (they show the builder's home folder) -->
     <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/build/</PathMap>
     <Deterministic>true</Deterministic>
+    <!-- No source link table: it would record the build machine's own folder path (PathMap doesn't cover it) -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>RetubedCoop</AssemblyName>
     <Nullable>disable</Nullable>
