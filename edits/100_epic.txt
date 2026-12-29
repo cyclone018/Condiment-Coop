@@ -34,15 +34,6 @@ NEW
                 var device = new CreateDeviceIdOptions { DeviceModel = "Quest" };
 END
 
-Cross-play over Epic: a room with another build tells us its fingerprint, as a LAN host's refusal does, so
-"Match the host" (compat/CoopCrossPlay.cs) can use it on the next try.
-FILE Plugin/EpicNet.cs
-OLD
-                if (!room.Compatible) { Entry = Step.Failed; Fail(RoomBrowser.Differs(build, room.Theirs, true), null); return; }
-NEW
-                if (!room.Compatible) { global::CoopCrossPlay.Learn(room.Theirs, build); Entry = Step.Failed; Fail(RoomBrowser.Differs(build, room.Theirs, true), null); return; }
-END
-
 Epic only when the player asks for the internet (the Network page's Internet, or online raids). Upstream's
 "Automatic" tries Epic first at the station; on the Quest it goes straight to LAN, so nobody signs in to Epic
 without choosing to.

@@ -95,6 +95,17 @@ static class Namespaces {
             if (node.Parent is MemberAccessExpressionSyntax p && p.Expression == node) return base.VisitMemberAccessExpression(node);
             return Fix(base.VisitMemberAccessExpression(node));
         }
+        // Game types looked up by name: GetType("Footlong.AI.X") / TypeByName("Footlong.AI.X") -> "Il2CppFootlong.AI.X".
+        public override SyntaxNode VisitLiteralExpression(LiteralExpressionSyntax node) {
+            if (!node.IsKind(SyntaxKind.StringLiteralExpression)) return node;
+            var text = node.Token.ValueText;
+            int dot = text.IndexOf('.');
+            if (dot <= 0 || text.Contains(' ') || !roots.Contains(text.Substring(0, dot))) return node;
+            if (node.Parent is not ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax call } }) return node;
+            var method = call.Expression switch { MemberAccessExpressionSyntax m => m.Name.Identifier.ValueText, IdentifierNameSyntax i => i.Identifier.ValueText, _ => "" };
+            if (method is not ("GetType" or "TypeByName")) return node;
+            return SyntaxFactory.LiteralExpression(SyntaxKind.StringLiteralExpression, SyntaxFactory.Literal("Il2Cpp" + text)).WithTriviaFrom(node);
+        }
         // global::Audio -> global::Il2Cpp.Audio ; global::Footlong.X -> global::Il2CppFootlong.X
         public override SyntaxNode VisitAliasQualifiedName(AliasQualifiedNameSyntax node) {
             var n = (AliasQualifiedNameSyntax)base.VisitAliasQualifiedName(node);

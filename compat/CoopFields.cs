@@ -64,7 +64,24 @@ public static class CoopFields
     {
         if (t.Field(name).FieldExists()) return t.Field<T>(name);
         var p = Property(t.GetValue()?.GetType(), name);
-        return p != null ? t.Property<T>(p.Name) : t.Field<T>(name);
+        if (p == null) return t.Field<T>(name);
+        // The mod reads T[]; the wrapper's property is an IL2CPP array: hand back a .NET copy (reading only).
+        if (typeof(T).IsArray && !typeof(T).IsAssignableFrom(p.PropertyType))
+        {
+            var v = t.Property(p.Name).GetValue();
+            object copy = v is System.Collections.IEnumerable items ? ArrayOf(items, typeof(T).GetElementType()) : null;
+            return new Traverse<T>(Traverse.Create(copy));
+        }
+        return t.Property<T>(p.Name);
+    }
+
+    static Array ArrayOf(System.Collections.IEnumerable items, Type element)
+    {
+        var list = new System.Collections.ArrayList();
+        foreach (var item in items) list.Add(item);
+        var array = Array.CreateInstance(element, list.Count);
+        list.CopyTo(array);
+        return array;
     }
 
     /// A wrapper property, looking like the field it stands for.

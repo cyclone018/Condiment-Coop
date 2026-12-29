@@ -1,0 +1,73 @@
+Raid is PC only: one big facility with squads of bots is too heavy for a Quest. The card stays on the facility's
+screen, greyed out, so players see why, and the lever never starts a raid here.
+
+FILE Plugin/RaidScreen.cs
+OLD
+            screen.card = card;
+NEW
+            screen.card = card;
+            words.text = "Raid\n<size=28><color=#ddd>PC only: too demanding for the Quest.</color></size>";
+            (card.GetComponent<CanvasGroup>() ?? card.AddComponent<CanvasGroup>()).alpha = 0.35f;
+            foreach (var button in card.GetComponentsInChildren<Button>(true)) button.interactable = false;
+END
+
+FILE Plugin/PresencePlugin.Matchmaking.cs
+OLD
+            if (matching && !guest || autoHost && session == null) return null;
+NEW
+            if (session == null || !guest) return "Raids are PC only: too demanding for the Quest.";
+            if (matching && !guest || autoHost && session == null) return null;
+END
+
+A Quest never takes a room over ("Best PC runs the room"): a room moved onto a headset would run slower for everyone.
+FILE Plugin/PresencePlugin.BestHost.cs
+OLD
+            session.OwnStays = !bestHost.Value || CrossPlay.Matching;
+NEW
+            session.OwnStays = true;
+END
+
+GetAllLootRooms returns an array of structs holding object references, a return type Il2CppInterop's patch trampoline
+gets wrong: a hook there crashed the game ~20 s into every co-op run, Campaign included (RaidMode patches every
+session). The hook only stocks a raid's hot room, and a Quest never hosts a raid: no hook here.
+FILE Plugin/RaidMode.cs
+OLD
+            patch.Patch(AccessTools.Method(typeof(LevelLayoutUtils.GenericLootSpawner), "GetAllLootRooms"), postfix: Own(nameof(StockHotRoom)));
+NEW
+END
+
+A loot point's planned items (_currentLayout) are an IL2CPP List here, not a .NET IEnumerable: the (IEnumerable) casts
+threw, so a guest never stopped waiting for the loot and never came into the level.
+FILE Plugin/FacilityLoot.cs
+OLD
+foreach (var item in (IEnumerable)layout.GetValue(point))
+                    if
+NEW
+foreach (var item in CoopContent.Items(layout.GetValue(point)) ?? new object[0])
+                    if
+END
+
+FILE Plugin/FacilityLoot.cs
+OLD
+                foreach (var item in (IEnumerable)layout.GetValue(point))
+                {
+NEW
+                foreach (var item in CoopContent.Items(layout.GetValue(point)) ?? new object[0])
+                {
+END
+
+ExternalReference's == is the game's own operator here, and it throws on null: Prepare threw while an enemy's body was
+built, the body never switched on, and every frame after failed (GetBounds), stopping the guest's network updates.
+FILE Plugin/WoundPainter.cs
+OLD
+profile.VFX == null
+NEW
+profile.VFX is null
+END
+
+FILE Plugin/EnemyView.cs
+OLD
+            WoundPainter.Prepare();
+NEW
+            try { WoundPainter.Prepare(); } catch (Exception error) { Debug.LogWarning("[Wounds] Effects: " + error.Message); }
+END
